@@ -6,20 +6,14 @@
     "dev": "npm run dev --workspace=@workspace/api-server",
     "start": "npm run start --workspace=@workspace/api-server",
     "build": "npm run typecheck && npm run build --workspaces --if-present",
-    "typecheck:libs": "tsc --build",
-    "typecheck": "npm run typecheck:libs && npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "private": true,
-  "dependencies": {
-    "@replit/connectors-sdk": "^0.4.3"
-  },
   "devDependencies": {
     "prettier": "^3.9.6",
     "typescript": "~5.9.3"
   },
   "workspaces": [
-    "artifacts/*",
-    "lib/*",
-    "scripts"
+    "artifacts/*"
   ]
 }
