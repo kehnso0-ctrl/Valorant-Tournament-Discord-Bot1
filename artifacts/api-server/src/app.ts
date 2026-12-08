@@ -29,6 +29,15 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+app.get("/", (_req, res) => {
+  res.json({
+    status: "ok",
+    service: "valorant-tournament-discord-bot",
+    botConfigured: Boolean(process.env.DISCORD_TOKEN),
+    health: "/api/healthz",
+  });
+});
+
 app.use("/api", router);
 
 export default app;

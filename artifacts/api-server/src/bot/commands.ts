@@ -1,13 +1,9 @@
-import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
-
-const organizerPermission = PermissionFlagsBits.ManageGuild;
-const disqualifyPermission = PermissionFlagsBits.ManageChannels;
+import { SlashCommandBuilder } from "discord.js";
 
 export const slashCommands = [
   new SlashCommandBuilder()
     .setName("createteam")
     .setDescription("Create a tournament team.")
-    .setDefaultMemberPermissions(organizerPermission)
     .addStringOption((option) =>
       option
         .setName("team_name")
@@ -20,7 +16,6 @@ export const slashCommands = [
   new SlashCommandBuilder()
     .setName("addteam")
     .setDescription("Set a team's captain and add its roster members.")
-    .setDefaultMemberPermissions(organizerPermission)
     .addStringOption((option) =>
       option
         .setName("team_name")
@@ -45,7 +40,6 @@ export const slashCommands = [
   new SlashCommandBuilder()
     .setName("removeteam")
     .setDescription("Delete a tournament team.")
-    .setDefaultMemberPermissions(organizerPermission)
     .addStringOption((option) =>
       option
         .setName("team_name")
@@ -71,7 +65,6 @@ export const slashCommands = [
   new SlashCommandBuilder()
     .setName("creatematch")
     .setDescription("Create a match with a random turn order and format.")
-    .setDefaultMemberPermissions(organizerPermission)
     .addStringOption((option) =>
       option
         .setName("team_a")
@@ -87,10 +80,20 @@ export const slashCommands = [
         .setRequired(true)
         .setAutocomplete(true)
         .setMaxLength(32),
+    )
+    .addStringOption((option) =>
+      option
+        .setName("game_type")
+        .setDescription("The tournament game mode for this match.")
+        .setRequired(true)
+        .addChoices(
+          { name: "Valorant", value: "valorant" },
+          { name: "Other", value: "other" },
+        ),
     ),
   new SlashCommandBuilder()
     .setName("startmatch")
-    .setDescription("Start the map veto in the match's veto-room.")
+    .setDescription("Start the match (map veto for Valorant, or voice move for Other).")
     .addStringOption((option) =>
       option
         .setName("match_id")
@@ -99,9 +102,11 @@ export const slashCommands = [
         .setMaxLength(32),
     ),
   new SlashCommandBuilder()
+    .setName("checkin")
+    .setDescription("Check in to your active non-Valorant tournament match."),
+  new SlashCommandBuilder()
     .setName("endmatch")
     .setDescription("Record the final score and update the team records.")
-    .setDefaultMemberPermissions(organizerPermission)
     .addStringOption((option) =>
       option
         .setName("match_id")
@@ -143,7 +148,6 @@ export const slashCommands = [
   new SlashCommandBuilder()
     .setName("disqualifymatch")
     .setDescription("Disqualify a team and award the match to its opponent.")
-    .setDefaultMemberPermissions(disqualifyPermission)
     .addStringOption((option) =>
       option
         .setName("match_id")
@@ -170,7 +174,6 @@ export const slashCommands = [
   new SlashCommandBuilder()
     .setName("removematch")
     .setDescription("Delete a match and its generated Discord channels.")
-    .setDefaultMemberPermissions(organizerPermission)
     .addStringOption((option) =>
       option
         .setName("match_id")

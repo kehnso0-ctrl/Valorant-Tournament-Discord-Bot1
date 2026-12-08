@@ -6,6 +6,12 @@ import { logger } from "../lib/logger";
 export type MatchFormat = "bo1" | "bo3" | "bo7";
 export type MatchStatus = "in_progress" | "completed" | "disqualified";
 export type VetoActionKind = "ban" | "pick";
+export type GameType = "valorant" | "other";
+
+export interface AttendanceMessageRef {
+  channelId: string;
+  messageId: string;
+}
 
 export interface Team {
   guild_id: string;
@@ -49,6 +55,9 @@ export interface Match {
   disqualification_reason: string | null;
   previous_result: PreviousResult | null;
   channels_deleted: boolean;
+  gameType: GameType | null;
+  checkedInUserIds: string[];
+  attendanceMessage: AttendanceMessageRef | null;
   veto_state: {
     started: boolean;
     action_index: number;
@@ -65,11 +74,15 @@ export interface BotState {
   matches: Match[];
 }
 
+const dataDirUrl = fileURLToPath(import.meta.url).includes("/dist/")
+  ? new URL("../data/", import.meta.url)
+  : new URL("../../data/", import.meta.url);
+
 const statePath = fileURLToPath(
-  new URL("../../data/valorant-bot-state.json", import.meta.url),
+  new URL("valorant-bot-state.json", dataDirUrl),
 );
 const backupPath = fileURLToPath(
-  new URL("../../data/valorant-bot-state.pre-results-backup.json", import.meta.url),
+  new URL("valorant-bot-state.pre-results-backup.json", dataDirUrl),
 );
 
 const MAP_POOL = ["Ascent", "Bind", "Haven", "Icebox", "Lotus", "Pearl", "Sunset"];
@@ -228,6 +241,9 @@ function migrateVersionOne(value: Record<string, unknown>): BotState {
       disqualification_reason: null,
       previous_result: null,
       channels_deleted: false,
+      gameType: "valorant",
+      checkedInUserIds: [],
+      attendanceMessage: null,
       veto_state: makeVetoState(legacyMatch.veto, { teamA, teamB }),
       created_at: stringValue(legacyMatch, "createdAt") || new Date().toISOString(),
     };
@@ -281,6 +297,9 @@ function migrateVersionTwo(value: Record<string, unknown>): BotState {
       disqualification_reason: null,
       previous_result: null,
       channels_deleted: false,
+      gameType: "valorant",
+      checkedInUserIds: [],
+      attendanceMessage: null,
       veto_state: makeVetoState(oldVeto),
       created_at: stringValue(match, "created_at") || new Date().toISOString(),
     };
@@ -335,6 +354,18 @@ function validateCurrentState(value: unknown): BotState {
       typeof match.winner === "string" &&
       (typeof match.completed_at === "string" || match.completed_at === null) &&
       typeof match.channels_deleted === "boolean" &&
+      (match.gameType === undefined ||
+        match.gameType === null ||
+        match.gameType === "valorant" ||
+        match.gameType === "other") &&
+      (match.checkedInUserIds === undefined ||
+        (Array.isArray(match.checkedInUserIds) &&
+          match.checkedInUserIds.every((id) => typeof id === "string"))) &&
+      (match.attendanceMessage === undefined ||
+        match.attendanceMessage === null ||
+        (isRecord(match.attendanceMessage) &&
+          typeof match.attendanceMessage.channelId === "string" &&
+          typeof match.attendanceMessage.messageId === "string")) &&
       isRecord(match.veto_state) &&
       typeof match.veto_state.started === "boolean" &&
       typeof match.veto_state.action_index === "number" &&
@@ -345,7 +376,19 @@ function validateCurrentState(value: unknown): BotState {
   if (!validTeams || !validMatches) {
     throw new Error("The tournament bot state file contains invalid team or match data.");
   }
-  return value as unknown as BotState;
+  const normalized = value as unknown as BotState;
+  for (const match of normalized.matches) {
+    if (match.gameType === undefined) {
+      match.gameType = match.status === "in_progress" ? "valorant" : null;
+    }
+    if (!Array.isArray(match.checkedInUserIds)) {
+      match.checkedInUserIds = [];
+    }
+    if (match.attendanceMessage === undefined) {
+      match.attendanceMessage = null;
+    }
+  }
+  return normalized;
 }
 
 async function writeStateAtomically(state: BotState): Promise<void> {
