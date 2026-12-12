@@ -181,4 +181,34 @@ export const slashCommands = [
         .setRequired(true)
         .setMaxLength(32),
     ),
+  new SlashCommandBuilder()
+    .setName("purge")
+    .setDescription("Purge recent messages from this channel.")
+    .addIntegerOption((option) =>
+      option
+        .setName("amount")
+        .setDescription("Number of matching messages to delete (1-100).")
+        .setRequired(true)
+        .setMinValue(1)
+        .setMaxValue(100),
+    )
+    .addUserOption((option) =>
+      option
+        .setName("user")
+        .setDescription("Optional: only purge messages from this user.")
+        .setRequired(false),
+    )
+    .addStringOption((option) =>
+      option
+        .setName("contains")
+        .setDescription("Optional: only purge messages containing specific media or links.")
+        .setRequired(false)
+        .addChoices(
+          { name: "All (Attachments, Files, Images, GIFs, Links)", value: "all" },
+          { name: "Files & Attachments", value: "files" },
+          { name: "Images", value: "images" },
+          { name: "GIFs", value: "gifs" },
+          { name: "Links / URLs", value: "links" },
+        ),
+    ),
 ].map((command) => command.setDMPermission(false));

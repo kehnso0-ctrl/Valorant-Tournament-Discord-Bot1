@@ -15,8 +15,8 @@ By default, slash commands are registered globally. For faster command updates w
 ## Discord application setup
 
 1. Create an application and bot in the Discord Developer Portal.
-2. Enable the **Server Members Intent** and **Voice States Intent** under Bot settings. The bot requests the `Guilds`, `GuildMembers`, and `GuildVoiceStates` gateway intents.
-3. Invite it with the `bot` and `applications.commands` OAuth scopes. Grant it **Manage Channels**, **Move Members**, **View Channels**, **Send Messages**, **Embed Links**, and **Use Application Commands** permissions.
+2. Enable the **Server Members Intent**, **Message Content Intent** (required for `/purge` media/link filters), and **Voice States Intent** under Bot settings. The bot requests the `Guilds`, `GuildMembers`, `GuildVoiceStates`, `GuildMessages`, and `MessageContent` gateway intents.
+3. Invite it with the `bot` and `applications.commands` OAuth scopes. Grant it **Manage Channels**, **Move Members**, **Manage Messages**, **Read Message History**, **View Channels**, **Send Messages**, **Embed Links**, and **Use Application Commands** permissions.
 4. Add the bot token to Replit Secrets as `DISCORD_TOKEN`. Never put the token in source code or commit it.
 
 ## Commands
@@ -26,10 +26,11 @@ Organizer commands require the Discord **Manage Server** permission:
 - `/createteam team_name` — create an empty team record.
 - `/addteam team_name team_captain team_members` — set the captain and add mentioned members. Mention the roster in `team_members`; the captain is automatically included. Existing members are retained, and a player cannot be on multiple teams.
 - `/removeteam team_name` — delete a team that has no saved matches.
-- `/creatematch team_a team_b` — create a match category, two team voice channels, and a `veto-room` text channel. The bot randomly chooses `bo1`, `bo3`, or `bo7`, flips the first turn, and posts an announcement. Both teams need a captain.
+- `/creatematch team_a team_b game_type` — create a match category, two team voice channels, and a text channel (`veto-room` for Valorant or `match-room` for Other).
 - `/endmatch match_id score_team_a score_team_b` — record a non-tied final score in the match's `veto-room` and update both teams' wins/losses.
 - `/disqualifymatch match_id dq_team [reason]` — disqualify a participant team and award the opponent the default win. Requires **Administrator** or **Manage Channels**.
 - `/removematch match_id` — delete the match channels. Completed and disqualified records stay saved for history and stats; an in-progress match record is removed.
+- `/purge amount [user] [contains]` — bulk-delete up to `amount` (1–100) matching messages from the current channel, optionally filtered by user and/or media/link type (`all`, `files`, `images`, `gifs`, `links`). Skips pinned messages and messages older than 14 days, then posts a public confirmation message.
 
 Roster commands:
 

@@ -13,6 +13,14 @@ import {
 } from "discord.js";
 import { logger } from "../lib/logger";
 import {
+  describePurgedMessageTypes,
+  formatPurgeResultMessage,
+  isMessageEligibleForPurge,
+  isWithinBulkDeleteWindow,
+  type PurgeContentFilter,
+  type PurgeableMessageLike,
+} from "./purge";
+import {
   getState,
   updateState,
   type GameType,
@@ -217,6 +225,9 @@ export async function handleSlashCommand(
       return;
     case "removematch":
       await removeMatch(interaction, interaction.guild, guildId);
+      return;
+    case "purge":
+      await purgeMessages(interaction, interaction.guild);
       return;
     default:
       await replyError(interaction, "That command is not supported.");
@@ -1631,5 +1642,175 @@ async function removeMatch(
     await interaction.editReply(
       "Some match channels could not be deleted. The saved match remains so cleanup can be retried.",
     );
+  }
+}
+
+const MAX_PURGE_SCAN_PAGES = 10;
+
+async function purgeMessages(
+  interaction: ChatInputCommandInteraction,
+  guild: Guild,
+): Promise<void> {
+  if (!requireOrganizer(interaction)) return;
+
+  const channel = interaction.channel;
+  if (
+    !channel ||
+    channel.isDMBased() ||
+    !("bulkDelete" in channel) ||
+    !("messages" in channel)
+  ) {
+    await replyError(
+      interaction,
+      "This command can only be used in a server text channel that supports bulk deletion.",
+    );
+    return;
+  }
+
+  const botMember = await guild.members.fetchMe().catch(() => null);
+  const botPermissions = botMember ? channel.permissionsFor(botMember) : null;
+  if (
+    botPermissions &&
+    (!botPermissions.has(PermissionFlagsBits.ManageMessages) ||
+      !botPermissions.has(PermissionFlagsBits.ReadMessageHistory))
+  ) {
+    await replyError(
+      interaction,
+      "I need the Manage Messages and Read Message History permissions in this channel to purge messages.",
+    );
+    return;
+  }
+
+  const amount = interaction.options.getInteger("amount", true);
+  const targetUser = interaction.options.getUser("user");
+  const contentFilter = interaction.options.getString(
+    "contains",
+  ) as PurgeContentFilter | null;
+
+  await interaction.deferReply();
+
+  try {
+    const replyMessage = await interaction.fetchReply();
+    const matchedMessages: PurgeableMessageLike[] = [];
+    let beforeId: string | undefined;
+    const nowMs = Date.now();
+
+    for (let page = 0; page < MAX_PURGE_SCAN_PAGES; page += 1) {
+      const batch = await channel.messages.fetch({
+        limit: 100,
+        ...(beforeId ? { before: beforeId } : {}),
+      });
+      if (batch.size === 0) break;
+
+      let reachedOlderThanFourteenDays = false;
+      for (const message of batch.values()) {
+        if (!isWithinBulkDeleteWindow(message.createdTimestamp, nowMs)) {
+          reachedOlderThanFourteenDays = true;
+          continue;
+        }
+        if (
+          isMessageEligibleForPurge(message, {
+            targetUserId: targetUser?.id,
+            contentFilter,
+            excludeMessageId: replyMessage.id,
+            nowMs,
+          })
+        ) {
+          matchedMessages.push(message);
+          if (matchedMessages.length >= amount) break;
+        }
+      }
+
+      if (
+        matchedMessages.length >= amount ||
+        reachedOlderThanFourteenDays ||
+        batch.size < 100
+      ) {
+        break;
+      }
+      beforeId = batch.last()?.id;
+      if (!beforeId) break;
+    }
+
+    const targetMessages = matchedMessages.slice(0, amount);
+    const deletedMessages: PurgeableMessageLike[] = [];
+    const matchedById = new Map(targetMessages.map((msg) => [msg.id, msg]));
+
+    for (let offset = 0; offset < targetMessages.length; offset += 100) {
+      const chunkIds = targetMessages.slice(offset, offset + 100).map((msg) => msg.id);
+      const deleted = await channel.bulkDelete(chunkIds, true);
+      for (const deletedId of deleted.keys()) {
+        const original = matchedById.get(deletedId);
+        if (original) deletedMessages.push(original);
+      }
+    }
+
+    const deletedCount = deletedMessages.length;
+    const freshGuild = await guild.fetch().catch(() => guild);
+    const serverIconUrl =
+      freshGuild.iconURL({ size: 256 }) ?? guild.iconURL({ size: 256 });
+    const exactTypeLabel = describePurgedMessageTypes(
+      contentFilter,
+      deletedMessages,
+    );
+
+    const embed = new EmbedBuilder()
+      .setColor(deletedCount > 0 ? 0x57f287 : 0xfee75c)
+      .setTitle(deletedCount > 0 ? "Messages Purged" : "No Messages Purged")
+      .setDescription(
+        formatPurgeResultMessage(
+          deletedCount,
+          targetUser?.id,
+          contentFilter,
+          deletedMessages,
+        ),
+      )
+      .addFields(
+        { name: "Messages Purged", value: String(deletedCount), inline: true },
+        {
+          name: "User",
+          value: targetUser ? `<@${targetUser.id}>` : "All users",
+          inline: true,
+        },
+        { name: "Message Type", value: exactTypeLabel, inline: true },
+      )
+      .setFooter({
+        text: freshGuild.name,
+        ...(serverIconUrl ? { iconURL: serverIconUrl } : {}),
+      })
+      .setTimestamp();
+
+    if (serverIconUrl) {
+      embed.setThumbnail(serverIconUrl);
+    }
+
+    await interaction.editReply({
+      content: "",
+      embeds: [embed],
+      allowedMentions: { parse: [] },
+    });
+
+    logger.info(
+      {
+        guildId: guild.id,
+        channelId: channel.id,
+        requestedAmount: amount,
+        deletedCount,
+        targetUserId: targetUser?.id,
+        contentFilter: contentFilter ?? undefined,
+        exactTypeLabel,
+      },
+      "Channel purge completed",
+    );
+  } catch (error) {
+    logger.error(
+      { err: error, guildId: guild.id, channelId: channel.id },
+      "Failed to purge channel messages",
+    );
+    await interaction.editReply({
+      content:
+        "Could not purge messages in this channel. Verify that I have Manage Messages and Read Message History permissions.",
+      allowedMentions: { parse: [] },
+    });
   }
 }
