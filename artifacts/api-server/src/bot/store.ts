@@ -57,6 +57,7 @@ export interface Match {
   channels_deleted: boolean;
   gameType: GameType | null;
   checkedInUserIds: string[];
+  checkedInTimestamps: Record<string, number>;
   attendanceMessage: AttendanceMessageRef | null;
   veto_state: {
     started: boolean;
@@ -243,6 +244,7 @@ function migrateVersionOne(value: Record<string, unknown>): BotState {
       channels_deleted: false,
       gameType: "valorant",
       checkedInUserIds: [],
+      checkedInTimestamps: {},
       attendanceMessage: null,
       veto_state: makeVetoState(legacyMatch.veto, { teamA, teamB }),
       created_at: stringValue(legacyMatch, "createdAt") || new Date().toISOString(),
@@ -299,6 +301,7 @@ function migrateVersionTwo(value: Record<string, unknown>): BotState {
       channels_deleted: false,
       gameType: "valorant",
       checkedInUserIds: [],
+      checkedInTimestamps: {},
       attendanceMessage: null,
       veto_state: makeVetoState(oldVeto),
       created_at: stringValue(match, "created_at") || new Date().toISOString(),
@@ -361,6 +364,11 @@ function validateCurrentState(value: unknown): BotState {
       (match.checkedInUserIds === undefined ||
         (Array.isArray(match.checkedInUserIds) &&
           match.checkedInUserIds.every((id) => typeof id === "string"))) &&
+      (match.checkedInTimestamps === undefined ||
+        (isRecord(match.checkedInTimestamps) &&
+          Object.values(match.checkedInTimestamps).every(
+            (ts) => typeof ts === "number" && Number.isFinite(ts),
+          ))) &&
       (match.attendanceMessage === undefined ||
         match.attendanceMessage === null ||
         (isRecord(match.attendanceMessage) &&
@@ -383,6 +391,9 @@ function validateCurrentState(value: unknown): BotState {
     }
     if (!Array.isArray(match.checkedInUserIds)) {
       match.checkedInUserIds = [];
+    }
+    if (!isRecord(match.checkedInTimestamps)) {
+      match.checkedInTimestamps = {};
     }
     if (match.attendanceMessage === undefined) {
       match.attendanceMessage = null;

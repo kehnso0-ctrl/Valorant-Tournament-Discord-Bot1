@@ -13,6 +13,11 @@ import {
 } from "discord.js";
 import { logger } from "../lib/logger";
 import {
+  filterMatchesForAutocomplete,
+  formatCheckedInPlayerLine,
+  formatDiscordShortTime,
+} from "./attendance";
+import {
   describePurgedMessageTypes,
   formatPurgeResultMessage,
   isMessageEligibleForPurge,
@@ -116,20 +121,12 @@ export async function handleAutocomplete(
 
   const state = await getState();
   if (focused.name === "match_id") {
-    const query = String(focused.value).trim().toLocaleLowerCase();
-    const matches = state.matches
-      .filter(
-        (match) =>
-          match.guild_id === interaction.guildId &&
-          (interaction.commandName !== "endmatch" ||
-            match.status === "in_progress") &&
-          (!query ||
-            match.match_id.toLocaleLowerCase().includes(query) ||
-            match.team_a.toLocaleLowerCase().includes(query) ||
-            match.team_b.toLocaleLowerCase().includes(query)),
-      )
-      .sort((a, b) => b.created_at.localeCompare(a.created_at))
-      .slice(0, 25);
+    const matches = filterMatchesForAutocomplete(
+      state.matches,
+      interaction.guildId,
+      interaction.commandName,
+      String(focused.value),
+    );
     await interaction.respond(
       matches.map((match) => ({
         name: `${match.match_id} · ${match.team_a} vs ${match.team_b} (${match.gameType === "other" ? "OTHER" : match.format.toUpperCase()})`.slice(
@@ -541,6 +538,7 @@ function getTeamRosterIds(team: Team): string[] {
 function formatTeamAttendanceField(
   team: Team,
   checkedInUserIds: string[],
+  checkedInTimestamps?: Record<string, number>,
 ): string {
   const checkedInSet = new Set(checkedInUserIds);
   const rosterIds = getTeamRosterIds(team);
@@ -548,7 +546,11 @@ function formatTeamAttendanceField(
   const notCheckedIn = rosterIds.filter((id) => !checkedInSet.has(id));
 
   const checkedInText =
-    checkedIn.length > 0 ? checkedIn.map((id) => `<@${id}>`).join("\n") : "None";
+    checkedIn.length > 0
+      ? checkedIn
+          .map((id) => formatCheckedInPlayerLine(id, checkedInTimestamps))
+          .join("\n")
+      : "None";
   const notCheckedInText =
     notCheckedIn.length > 0
       ? notCheckedIn.map((id) => `<@${id}>`).join("\n")
@@ -571,11 +573,19 @@ function buildAttendanceEmbed(
     .addFields(
       {
         name: match.team_a,
-        value: formatTeamAttendanceField(teamA, match.checkedInUserIds),
+        value: formatTeamAttendanceField(
+          teamA,
+          match.checkedInUserIds,
+          match.checkedInTimestamps,
+        ),
       },
       {
         name: match.team_b,
-        value: formatTeamAttendanceField(teamB, match.checkedInUserIds),
+        value: formatTeamAttendanceField(
+          teamB,
+          match.checkedInUserIds,
+          match.checkedInTimestamps,
+        ),
       },
     );
 }
@@ -686,6 +696,7 @@ async function createMatch(
       channels_deleted: false,
       gameType,
       checkedInUserIds: [],
+      checkedInTimestamps: {},
       attendanceMessage: null,
       veto_state: createVetoState(),
       created_at: new Date().toISOString(),
@@ -1027,13 +1038,17 @@ async function checkIn(
       };
     }
 
+    const checkedInAt = Math.floor(Date.now() / 1000);
     currentMatch.checkedInUserIds.push(userId);
+    currentMatch.checkedInTimestamps ??= {};
+    currentMatch.checkedInTimestamps[userId] = checkedInAt;
     return {
       kind: "checked-in" as const,
       match: currentMatch,
       teamName: userTeam.team_name,
       teamA: currentTeamA,
       teamB: currentTeamB,
+      checkedInAt,
     };
   });
 
@@ -1052,7 +1067,7 @@ async function checkIn(
     return;
   }
 
-  const { match: updatedMatch, teamName, teamA, teamB } = updateResult;
+  const { match: updatedMatch, teamName, teamA, teamB, checkedInAt } = updateResult;
   if (updatedMatch.attendanceMessage) {
     try {
       const channel = await guild.channels.fetch(
@@ -1076,7 +1091,7 @@ async function checkIn(
   }
 
   await interaction.editReply(
-    `You have successfully checked in for **${teamName}**.`,
+    `You have successfully checked in for **${teamName}** at ${formatDiscordShortTime(checkedInAt)}.`,
   );
 }
 
@@ -1397,6 +1412,7 @@ async function endMatch(
     match.completed_at = new Date().toISOString();
     match.gameType = null;
     match.checkedInUserIds = [];
+    match.checkedInTimestamps = {};
     match.attendanceMessage = null;
     return { kind: "completed" as const, match };
   });

@@ -99,6 +99,7 @@ export const slashCommands = [
         .setName("match_id")
         .setDescription("The match ID shown when the match was created.")
         .setRequired(true)
+        .setAutocomplete(true)
         .setMaxLength(32),
     ),
   new SlashCommandBuilder()
