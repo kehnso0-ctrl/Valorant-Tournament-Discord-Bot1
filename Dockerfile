@@ -6,17 +6,17 @@ WORKDIR /app
 COPY package.json ./
 COPY artifacts/api-server/package.json ./artifacts/api-server/
 
-# Keep devDependencies installed because bot:start runs tsx
 RUN npm install
 
-# Copy the rest of the repository
+# Copy the rest of the repository and compile TypeScript + server/bot bundle
 COPY . .
-
-# Ensure the persistent disk mount point exists in the image
-RUN mkdir -p /app/artifacts/api-server/data
+RUN npm run build
 
 ENV NODE_ENV=production \
-    npm_config_cache=/tmp/.npm \
-    npm_config_update_notifier=false
+    PORT=3000
 
-CMD ["npm", "run", "bot:start", "--workspace=@workspace/api-server"]
+EXPOSE 3000
+
+# Starts the Express health endpoints (/ and /api/healthz) and the Discord bot when DISCORD_TOKEN is set.
+# When DATABASE_URL is configured, state is persisted in external PostgreSQL without needing a local disk.
+CMD ["node", "--enable-source-maps", "./artifacts/api-server/dist/index.mjs"]

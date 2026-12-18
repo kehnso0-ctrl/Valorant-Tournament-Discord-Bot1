@@ -2,6 +2,10 @@ import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "../lib/logger";
+import {
+  createPostgresStateStore,
+  type PostgresStateStore,
+} from "./postgres";
 
 export type MatchFormat = "bo1" | "bo3" | "bo7";
 export type MatchStatus = "in_progress" | "completed" | "disqualified";
@@ -219,7 +223,6 @@ function migrateVersionOne(value: Record<string, unknown>): BotState {
       teams.find((team) => normalizeName(team.team_name) === normalizeName(teamA))?.guild_id ||
       configuredGuildId;
     const id = stringValue(legacyMatch, "id");
-    const oldStatus = stringValue(legacyMatch, "status");
 
     return {
       match_id: id,
@@ -276,7 +279,6 @@ function migrateVersionTwo(value: Record<string, unknown>): BotState {
     const teamA = stringValue(match, "team_a");
     const teamB = stringValue(match, "team_b");
     const oldVeto = isRecord(match.veto_state) ? match.veto_state : {};
-    const status = stringValue(match, "status");
     return {
       match_id: stringValue(match, "match_id"),
       guild_id: stringValue(match, "guild_id"),
@@ -322,7 +324,7 @@ function validateCurrentState(value: unknown): BotState {
     !Array.isArray(value.teams) ||
     !Array.isArray(value.matches)
   ) {
-    throw new Error("The tournament bot state file has an unsupported format.");
+    throw new Error("The tournament bot state has an unsupported format.");
   }
 
   const validTeams = value.teams.every(
@@ -382,7 +384,7 @@ function validateCurrentState(value: unknown): BotState {
   );
 
   if (!validTeams || !validMatches) {
-    throw new Error("The tournament bot state file contains invalid team or match data.");
+    throw new Error("The tournament bot state contains invalid team or match data.");
   }
   const normalized = value as unknown as BotState;
   for (const match of normalized.matches) {
@@ -400,6 +402,21 @@ function validateCurrentState(value: unknown): BotState {
     }
   }
   return normalized;
+}
+
+export function normalizeStateValue(raw: unknown): {
+  state: BotState;
+  migrated: boolean;
+} {
+  if (raw === null || raw === undefined) {
+    return { state: emptyState(), migrated: false };
+  }
+  if (isRecord(raw) && (raw.version === 1 || raw.version === 2)) {
+    const state =
+      raw.version === 1 ? migrateVersionOne(raw) : migrateVersionTwo(raw);
+    return { state, migrated: true };
+  }
+  return { state: validateCurrentState(raw), migrated: false };
 }
 
 async function writeStateAtomically(state: BotState): Promise<void> {
@@ -461,15 +478,50 @@ async function readStateFromDisk(): Promise<BotState> {
   return validateCurrentState(parsed);
 }
 
+async function readOptionalLocalSeedState(): Promise<BotState> {
+  try {
+    const parsed = JSON.parse(await readFile(statePath, "utf8")) as unknown;
+    return normalizeStateValue(parsed).state;
+  } catch {
+    return emptyState();
+  }
+}
+
+let postgresStore: PostgresStateStore | null = null;
+let postgresUrlConfigured: string | null = null;
+
+function getPostgresStore(): PostgresStateStore | null {
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  if (!databaseUrl) return null;
+
+  if (!postgresStore || postgresUrlConfigured !== databaseUrl) {
+    postgresStore = createPostgresStateStore(databaseUrl, process.env);
+    postgresUrlConfigured = databaseUrl;
+  }
+  return postgresStore;
+}
+
 let stateQueue: Promise<void> = Promise.resolve();
 
 export async function getState(): Promise<BotState> {
   await stateQueue;
+  const pgStore = getPostgresStore();
+  if (pgStore) {
+    const raw = await pgStore.readRawState();
+    return normalizeStateValue(raw).state;
+  }
   return readStateFromDisk();
 }
 
 export async function initializeState(): Promise<void> {
   await stateQueue;
+  const pgStore = getPostgresStore();
+  if (pgStore) {
+    await pgStore.initialize(readOptionalLocalSeedState);
+    const raw = await pgStore.readRawState();
+    normalizeStateValue(raw);
+    return;
+  }
   await readStateFromDisk();
 }
 
@@ -477,6 +529,19 @@ export async function updateState<T>(
   update: (state: BotState) => T | Promise<T>,
 ): Promise<T> {
   const operation = stateQueue.then(async () => {
+    const pgStore = getPostgresStore();
+    if (pgStore) {
+      return pgStore.mutateRawState(
+        readOptionalLocalSeedState,
+        normalizeStateValue,
+        async (state) => {
+          const typedState = state as BotState;
+          const result = await update(typedState);
+          return { nextState: typedState, result };
+        },
+      );
+    }
+
     const state = await readStateFromDisk();
     const result = await update(state);
     await writeStateAtomically(state);
@@ -489,4 +554,14 @@ export async function updateState<T>(
   );
 
   return operation;
+}
+
+export async function closeStore(): Promise<void> {
+  await stateQueue;
+  if (postgresStore) {
+    const storeToClose = postgresStore;
+    postgresStore = null;
+    postgresUrlConfigured = null;
+    await storeToClose.close();
+  }
 }

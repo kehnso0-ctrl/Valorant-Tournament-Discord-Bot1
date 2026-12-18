@@ -14,7 +14,7 @@ import {
   handleSlashCommand,
   handleVetoSelection,
 } from "./handlers";
-import { initializeState } from "./store";
+import { closeStore, initializeState } from "./store";
 
 export async function startBot(): Promise<Client> {
   const token = process.env.DISCORD_TOKEN;
@@ -117,7 +117,9 @@ export async function startBot(): Promise<Client> {
   const shutdown = () => {
     logger.info("Stopping Discord client");
     activeClient.destroy();
-    process.exit(0);
+    void closeStore()
+      .catch(() => undefined)
+      .finally(() => process.exit(0));
   };
 
   process.once("SIGINT", shutdown);
