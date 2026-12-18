@@ -3,14 +3,14 @@ FROM node:22-slim
 WORKDIR /app
 
 # Copy workspace manifests first for Docker layer caching
-COPY package.json ./
+COPY .npmrc package.json ./
 COPY artifacts/api-server/package.json ./artifacts/api-server/
 
-RUN npm install
+RUN npm install --legacy-peer-deps --no-audit --no-fund
 
 # Copy the rest of the repository and compile TypeScript + server/bot bundle
 COPY . .
-RUN npm run build
+RUN npm run build && npm prune --omit=dev --legacy-peer-deps && npm cache clean --force
 
 ENV NODE_ENV=production \
     PORT=3000
