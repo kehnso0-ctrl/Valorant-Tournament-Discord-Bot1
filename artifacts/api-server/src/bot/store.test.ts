@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parsePostgresConfig } from "./postgres";
+import { parsePostgresConfig, tryCreatePostgresStateStore } from "./postgres";
 import { normalizeStateValue } from "./store";
 
 describe("parsePostgresConfig", () => {
@@ -10,6 +10,14 @@ describe("parsePostgresConfig", () => {
     const config = parsePostgresConfig(neonUrl, {});
     assert.equal(config.host, "ep-cool-forest-123456.us-east-2.aws.neon.tech");
     assert.deepEqual(config.ssl, { rejectUnauthorized: false });
+  });
+
+  it("unwraps psql command prefixes and surrounding quotes", () => {
+    const wrapped =
+      "psql 'postgresql://neondb_owner:secret@ep-cool-forest-123456.us-east-2.aws.neon.tech/neondb?sslmode=require'";
+    const config = parsePostgresConfig(wrapped, {});
+    assert.equal(config.host, "ep-cool-forest-123456.us-east-2.aws.neon.tech");
+    assert.ok(config.connectionString.startsWith("postgresql://"));
   });
 
   it("enables strict CA verification when sslmode=verify-full or DATABASE_SSL_REJECT_UNAUTHORIZED=true", () => {
@@ -40,8 +48,29 @@ describe("parsePostgresConfig", () => {
 
   it("rejects empty or non-PostgreSQL URLs", () => {
     assert.throws(() => parsePostgresConfig(""));
+    assert.throws(() => parsePostgresConfig("https://xyz.supabase.co"));
     assert.throws(() => parsePostgresConfig("mysql://user:pass@host/db"));
     assert.throws(() => parsePostgresConfig("not-a-url"));
+  });
+});
+
+describe("tryCreatePostgresStateStore", () => {
+  it("returns null and reports reason when DATABASE_URL is an https:// URL instead of throwing", () => {
+    let capturedReason = "";
+    const store = tryCreatePostgresStateStore(
+      "https://example-project.supabase.co",
+      {},
+      (reason) => {
+        capturedReason = reason;
+      },
+    );
+    assert.equal(store, null);
+    assert.match(capturedReason, /received https:/);
+  });
+
+  it("returns null cleanly when DATABASE_URL is blank or unset", () => {
+    assert.equal(tryCreatePostgresStateStore(undefined, {}), null);
+    assert.equal(tryCreatePostgresStateStore("   ", {}), null);
   });
 });
 

@@ -168,7 +168,9 @@ The bot is online only while the computer is on, connected to the internet, and 
 #### Step 1: Create a free external PostgreSQL database
 
 1. Create a free project on [Neon](https://neon.tech/) (free 0.5 GB Postgres, no credit card required) or [Supabase](https://supabase.com/).
-2. Copy the PostgreSQL connection string (`postgresql://...` with `sslmode=require`).
+2. Copy the PostgreSQL connection string (`postgresql://...` with `sslmode=require`):
+   - **Neon**: click **Connect** and copy the `postgresql://...` URI (not `https://console.neon.tech/...`).
+   - **Supabase**: click **Connect** (or **Project Settings → Database → Connection string → URI**) and copy the `postgresql://...` URI—do **not** paste your `https://...supabase.co` Project URL.
 3. You do **not** need to create tables manually—the bot automatically creates the `bot_state` table on startup.
 
 #### Step 2: Verify `Dockerfile`, `.dockerignore`, and `hostless.yaml` in the repository root
@@ -433,7 +435,8 @@ This file is intentionally excluded from Git. A fresh cloud deployment cloned fr
 - **Privileged intent error** — enable **Server Members Intent** on the Developer Portal Bot page (required for team rosters and voice moves). If you use `/purge` with media or link filters (`Files`, `Images`, `GIFs`, `Links`), also enable **Message Content Intent**; otherwise the bot automatically falls back without `MessageContent` and filters by user/attachment metadata only.
 - **Commands do not appear** — check the logs for successful command registration. For development, set `DISCORD_GUILD_ID` to the server where the bot was invited. If that variable is set to the wrong server, commands will be registered there instead.
 - **The bot is online but cannot create channels, move players, grant roles, or purge messages** — check its server/channel permissions and role position. It needs **Manage Channels**, **Manage Roles** (with the bot's highest role above the target role), **Move Members**, **Manage Messages**, and **Read Message History** for those features.
-- **`EROFS: read-only file system` on Hostless Cloud** — `DATABASE_URL` is missing or empty, so the bot tried writing to the local JSON file on Hostless's read-only root filesystem. Set `DATABASE_URL` to your external PostgreSQL URL (Neon/Supabase) and redeploy.
+- **`DATABASE_URL must use postgres:// or postgresql:// (received https:)`** — an `https://` Project URL (such as `https://...supabase.co`) or dashboard URL was pasted instead of the PostgreSQL connection URI. Open **Connect** / **Database Settings** in Neon or Supabase and copy the `postgresql://...` connection string.
+- **`EROFS: read-only file system` on Hostless Cloud** — `DATABASE_URL` is missing, empty, or invalid, so the bot fell back to writing the local JSON file on Hostless's read-only root filesystem. Set `DATABASE_URL` to your external `postgresql://...` URL (Neon/Supabase) and redeploy.
 - **Team data disappeared after deploy** — if using local JSON storage, confirm the volume/disk is mounted at `artifacts/api-server/data`; if using PostgreSQL, verify `DATABASE_URL` is set in your host environment variables.
 - **The host keeps starting multiple copies** — reduce the service to one replica/instance.
 

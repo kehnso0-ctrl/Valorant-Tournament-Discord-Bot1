@@ -9,11 +9,25 @@ export interface ParsedPostgresConfig {
   ssl: PoolConfig["ssl"];
 }
 
+function unwrapConnectionInput(rawUrl: string): string {
+  let value = rawUrl.trim();
+  if (/^psql\s+/i.test(value)) {
+    value = value.replace(/^psql\s+/i, "").trim();
+  }
+  if (
+    (value.startsWith("'") && value.endsWith("'")) ||
+    (value.startsWith('"') && value.endsWith('"'))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
 export function parsePostgresConfig(
   rawUrl: string,
   env: Record<string, string | undefined> = process.env,
 ): ParsedPostgresConfig {
-  const trimmed = rawUrl.trim();
+  const trimmed = unwrapConnectionInput(rawUrl);
   if (!trimmed) {
     throw new Error("DATABASE_URL cannot be empty.");
   }
@@ -77,6 +91,23 @@ export interface PostgresStateStore {
     applyUpdate: (state: unknown) => Promise<{ nextState: unknown; result: T }>,
   ) => Promise<T>;
   close: () => Promise<void>;
+}
+
+export function tryCreatePostgresStateStore(
+  rawUrl: string | undefined,
+  env: Record<string, string | undefined> = process.env,
+  onInvalid?: (reason: string) => void,
+): PostgresStateStore | null {
+  const trimmed = rawUrl?.trim() ?? "";
+  if (!trimmed) return null;
+
+  try {
+    return createPostgresStateStore(trimmed, env);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    onInvalid?.(reason);
+    return null;
+  }
 }
 
 export function createPostgresStateStore(

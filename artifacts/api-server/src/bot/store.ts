@@ -3,7 +3,7 @@ import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "../lib/logger";
 import {
-  createPostgresStateStore,
+  tryCreatePostgresStateStore,
   type PostgresStateStore,
 } from "./postgres";
 
@@ -489,14 +489,36 @@ async function readOptionalLocalSeedState(): Promise<BotState> {
 
 let postgresStore: PostgresStateStore | null = null;
 let postgresUrlConfigured: string | null = null;
+let invalidPostgresUrlWarned: string | null = null;
 
 function getPostgresStore(): PostgresStateStore | null {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   if (!databaseUrl) return null;
 
+  if (invalidPostgresUrlWarned === databaseUrl) {
+    return null;
+  }
+
   if (!postgresStore || postgresUrlConfigured !== databaseUrl) {
-    postgresStore = createPostgresStateStore(databaseUrl, process.env);
+    const created = tryCreatePostgresStateStore(
+      databaseUrl,
+      process.env,
+      (reason) => {
+        invalidPostgresUrlWarned = databaseUrl;
+        logger.warn(
+          { reason },
+          "Ignoring invalid DATABASE_URL and falling back to local JSON storage. Set DATABASE_URL to a postgresql:// or postgres:// connection string (not an https:// dashboard or Project URL).",
+        );
+      },
+    );
+    if (!created) {
+      postgresStore = null;
+      postgresUrlConfigured = null;
+      return null;
+    }
+    postgresStore = created;
     postgresUrlConfigured = databaseUrl;
+    invalidPostgresUrlWarned = null;
   }
   return postgresStore;
 }
