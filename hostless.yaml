@@ -1,9 +1,15 @@
+dockerfile_path: "./Dockerfile"
+working_directory: "/"
+build_context_directory: "/"
+
 build:
-  system: "docker"
-  dockerfile_path: "./Dockerfile"
-  working_directory: "/"
-  build_context_directory: "/"
+  system: docker
 
 scaling:
   min_replicas: 1
   max_replicas: 1
+
+health_check:
+  type: http
+  http_path: "/api/healthz"
+  interval_in_seconds: 30
