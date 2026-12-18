@@ -228,4 +228,13 @@ export const slashCommands = [
         .setRequired(true)
         .setMaxLength(2000),
     ),
+  new SlashCommandBuilder()
+    .setName("manager-set")
+    .setDescription("Set a role with access to all tournament commands.")
+    .addRoleOption((option) =>
+      option
+        .setName("role")
+        .setDescription("The role to grant access to all tournament commands.")
+        .setRequired(true),
+    ),
 ].map((command) => command.setDMPermission(false));

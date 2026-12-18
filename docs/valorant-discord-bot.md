@@ -21,17 +21,18 @@ By default, slash commands are registered globally. For faster command updates w
 
 ## Commands
 
-Organizer commands require the Discord **Manage Server** permission:
+Organizer commands require the Discord **Manage Server** permission (or the configured tournament manager role for tournament commands):
 
+- `/manager-set role` — *(Manage Server only)* designate a server role that can access and use all tournament commands (`/createteam`, `/addteam`, `/removeteam`, `/creatematch`, `/startmatch`, `/endmatch`, `/disqualifymatch`, `/removematch`).
 - `/createteam team_name` — create an empty team record.
 - `/addteam team_name team_captain team_members` — set the captain and add mentioned members. Mention the roster in `team_members`; the captain is automatically included. Existing members are retained, and a player cannot be on multiple teams.
 - `/removeteam team_name` — delete a team that has no saved matches.
 - `/creatematch team_a team_b game_type` — create a match category, two team voice channels, and a text channel (`veto-room` for Valorant or `match-room` for Other).
 - `/endmatch match_id score_team_a score_team_b` — record a non-tied final score in the match's `veto-room` and update both teams' wins/losses.
-- `/disqualifymatch match_id dq_team [reason]` — disqualify a participant team and award the opponent the default win. Requires **Administrator** or **Manage Channels**.
+- `/disqualifymatch match_id dq_team [reason]` — disqualify a participant team and award the opponent the default win. Requires **Administrator**, **Manage Channels**, or the configured tournament manager role.
 - `/removematch match_id` — delete the match channels. Completed and disqualified records stay saved for history and stats; an in-progress match record is removed.
-- `/purge amount [user] [contains]` — bulk-delete up to `amount` (1–100) matching messages from the current channel, optionally filtered by user and/or media/link type (`all`, `files`, `images`, `gifs`, `links`). Skips pinned messages and messages older than 14 days, then posts a public confirmation message.
-- `/massgrantrole role users` — grant a server role to up to 50 mentioned users (or user IDs) at once, respecting role hierarchy, and post a summary embed.
+- `/purge amount [user] [contains]` — *(Manage Server only)* bulk-delete up to `amount` (1–100) matching messages from the current channel, optionally filtered by user and/or media/link type (`all`, `files`, `images`, `gifs`, `links`). Skips pinned messages and messages older than 14 days, then posts a public confirmation message.
+- `/massgrantrole role users` — *(Manage Server only)* grant a server role to up to 50 mentioned users (or user IDs) at once, respecting role hierarchy, and post a summary embed.
 
 Roster commands:
 

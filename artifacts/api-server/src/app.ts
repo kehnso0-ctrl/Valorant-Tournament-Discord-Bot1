@@ -34,6 +34,9 @@ app.get("/", (_req, res) => {
     status: "ok",
     service: "valorant-tournament-discord-bot",
     botConfigured: Boolean(process.env.DISCORD_TOKEN),
+    botEnabled: Boolean(
+      process.env.DISCORD_TOKEN && process.env.ENABLE_DISCORD_BOT === "true",
+    ),
     health: "/api/healthz",
   });
 });

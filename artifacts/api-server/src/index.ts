@@ -17,10 +17,14 @@ app.listen(port, "0.0.0.0", (err) => {
 
   logger.info({ port, host: "0.0.0.0" }, "Server listening");
 
-  if (process.env.DISCORD_TOKEN) {
+  if (process.env.DISCORD_TOKEN && process.env.ENABLE_DISCORD_BOT === "true") {
     startBot().catch((botErr) => {
       logger.error({ err: botErr }, "Failed to start Discord bot");
     });
+  } else if (process.env.DISCORD_TOKEN) {
+    logger.info(
+      "ENABLE_DISCORD_BOT is not enabled — API server running without Discord bot",
+    );
   } else {
     logger.info(
       "DISCORD_TOKEN is not set — API server running without Discord bot",

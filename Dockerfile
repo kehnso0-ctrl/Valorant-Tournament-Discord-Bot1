@@ -13,7 +13,8 @@ COPY . .
 RUN npm run build && npm prune --omit=dev --legacy-peer-deps && npm cache clean --force
 
 ENV NODE_ENV=production \
-    PORT=3000
+    PORT=3000 \
+    ENABLE_DISCORD_BOT=true
 
 EXPOSE 3000
 

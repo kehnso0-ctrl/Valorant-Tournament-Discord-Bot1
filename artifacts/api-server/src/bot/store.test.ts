@@ -78,10 +78,15 @@ describe("normalizeStateValue", () => {
   it("returns an empty v3 state when database row is null or undefined", () => {
     const empty = normalizeStateValue(null);
     assert.equal(empty.migrated, false);
-    assert.deepEqual(empty.state, { version: 3, teams: [], matches: [] });
+    assert.deepEqual(empty.state, {
+      version: 3,
+      teams: [],
+      matches: [],
+      managerRoles: {},
+    });
   });
 
-  it("normalizes missing optional match fields on valid v3 state", () => {
+  it("normalizes missing optional match and managerRoles fields on valid v3 state", () => {
     const normalized = normalizeStateValue({
       version: 3,
       teams: [],
@@ -119,9 +124,20 @@ describe("normalizeStateValue", () => {
     });
 
     assert.equal(normalized.migrated, false);
+    assert.deepEqual(normalized.state.managerRoles, {});
     assert.equal(normalized.state.matches[0].gameType, "valorant");
     assert.deepEqual(normalized.state.matches[0].checkedInUserIds, []);
     assert.deepEqual(normalized.state.matches[0].checkedInTimestamps, {});
     assert.equal(normalized.state.matches[0].attendanceMessage, null);
+  });
+
+  it("preserves configured managerRoles per guild", () => {
+    const normalized = normalizeStateValue({
+      version: 3,
+      teams: [],
+      matches: [],
+      managerRoles: { "guild-1": "role-99" },
+    });
+    assert.deepEqual(normalized.state.managerRoles, { "guild-1": "role-99" });
   });
 });

@@ -77,6 +77,7 @@ export interface BotState {
   version: 3;
   teams: Team[];
   matches: Match[];
+  managerRoles?: Record<string, string>;
 }
 
 const dataDirUrl = fileURLToPath(import.meta.url).includes("/dist/")
@@ -91,7 +92,12 @@ const backupPath = fileURLToPath(
 );
 
 const MAP_POOL = ["Ascent", "Bind", "Haven", "Icebox", "Lotus", "Pearl", "Sunset"];
-const emptyState = (): BotState => ({ version: 3, teams: [], matches: [] });
+const emptyState = (): BotState => ({
+  version: 3,
+  teams: [],
+  matches: [],
+  managerRoles: {},
+});
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -258,7 +264,7 @@ function migrateVersionOne(value: Record<string, unknown>): BotState {
     { migratedLegacyMatchCount: matches.length },
     "Migrated legacy match records",
   );
-  return { version: 3, teams, matches };
+  return { version: 3, teams, matches, managerRoles: {} };
 }
 
 function migrateVersionTwo(value: Record<string, unknown>): BotState {
@@ -314,7 +320,7 @@ function migrateVersionTwo(value: Record<string, unknown>): BotState {
     { teamCount: teams.length, matchCount: matches.length, previousVersion: 2 },
     "Migrated tournament state to include results and team records",
   );
-  return { version: 3, teams, matches };
+  return { version: 3, teams, matches, managerRoles: {} };
 }
 
 function validateCurrentState(value: unknown): BotState {
@@ -383,10 +389,18 @@ function validateCurrentState(value: unknown): BotState {
       Array.isArray(match.veto_state.steps),
   );
 
-  if (!validTeams || !validMatches) {
+  const validManagerRoles =
+    value.managerRoles === undefined ||
+    (isRecord(value.managerRoles) &&
+      Object.values(value.managerRoles).every((roleId) => typeof roleId === "string"));
+
+  if (!validTeams || !validMatches || !validManagerRoles) {
     throw new Error("The tournament bot state contains invalid team or match data.");
   }
   const normalized = value as unknown as BotState;
+  if (!isRecord(normalized.managerRoles)) {
+    normalized.managerRoles = {};
+  }
   for (const match of normalized.matches) {
     if (match.gameType === undefined) {
       match.gameType = match.status === "in_progress" ? "valorant" : null;

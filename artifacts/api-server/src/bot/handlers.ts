@@ -32,8 +32,16 @@ import {
   validateRoleForMassGrant,
 } from "./roles";
 import {
+  canUseDisqualifyCommand,
+  canUseServerAdminCommand,
+  canUseTournamentCommand,
+  isBypassUser,
+  validateManagerRoleSelection,
+} from "./permissions";
+import {
   getState,
   updateState,
+  type BotState,
   type GameType,
   type Match,
   type MatchFormat,
@@ -88,15 +96,36 @@ function findMatch(
   );
 }
 
-const BYPASS_USER_IDS = new Set(["770459337835282453"]);
-
-function isBypassUser(userId: string): boolean {
-  return BYPASS_USER_IDS.has(userId);
+function getMemberRoleIds(interaction: ChatInputCommandInteraction): string[] {
+  const roles = interaction.member?.roles;
+  if (!roles) return [];
+  if (Array.isArray(roles)) return roles;
+  if ("cache" in roles) return [...roles.cache.keys()];
+  return [];
 }
 
-function isOrganizer(interaction: ChatInputCommandInteraction): boolean {
-  if (isBypassUser(interaction.user.id)) return true;
-  return Boolean(interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild));
+function hasManageGuildOrBypass(interaction: ChatInputCommandInteraction): boolean {
+  return canUseServerAdminCommand({
+    userId: interaction.user.id,
+    hasManageGuild: Boolean(
+      interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild),
+    ),
+  });
+}
+
+async function isTournamentOrganizer(
+  interaction: ChatInputCommandInteraction,
+  guildId: string,
+  existingState?: BotState,
+): Promise<boolean> {
+  if (hasManageGuildOrBypass(interaction)) return true;
+  const state = existingState ?? (await getState());
+  return canUseTournamentCommand({
+    userId: interaction.user.id,
+    hasManageGuild: false,
+    memberRoleIds: getMemberRoleIds(interaction),
+    managerRoleId: state.managerRoles?.[guildId] ?? null,
+  });
 }
 
 async function replyError(
@@ -106,9 +135,21 @@ async function replyError(
   await interaction.reply({ content, ephemeral: true });
 }
 
-function requireOrganizer(interaction: ChatInputCommandInteraction): boolean {
-  if (isOrganizer(interaction)) return true;
+function requireServerAdmin(interaction: ChatInputCommandInteraction): boolean {
+  if (hasManageGuildOrBypass(interaction)) return true;
   void replyError(interaction, "You need the Manage Server permission to use this command.");
+  return false;
+}
+
+async function requireTournamentOrganizer(
+  interaction: ChatInputCommandInteraction,
+  guildId: string,
+): Promise<boolean> {
+  if (await isTournamentOrganizer(interaction, guildId)) return true;
+  await replyError(
+    interaction,
+    "You need the Manage Server permission or the configured tournament manager role to use this command.",
+  );
   return false;
 }
 
@@ -235,6 +276,9 @@ export async function handleSlashCommand(
     case "massgrantrole":
       await massGrantRole(interaction, interaction.guild);
       return;
+    case "manager-set":
+      await managerSet(interaction, interaction.guild, guildId);
+      return;
     default:
       await replyError(interaction, "That command is not supported.");
   }
@@ -244,7 +288,7 @@ async function createTeam(
   interaction: ChatInputCommandInteraction,
   guildId: string,
 ): Promise<void> {
-  if (!requireOrganizer(interaction)) return;
+  if (!(await requireTournamentOrganizer(interaction, guildId))) return;
   const teamName = interaction.options.getString("team_name", true).trim();
   if (!teamName) {
     await replyError(interaction, "Team name cannot be blank.");
@@ -284,7 +328,7 @@ async function addTeam(
   guild: Guild,
   guildId: string,
 ): Promise<void> {
-  if (!requireOrganizer(interaction)) return;
+  if (!(await requireTournamentOrganizer(interaction, guildId))) return;
   const teamName = interaction.options.getString("team_name", true);
   const captain = interaction.options.getUser("team_captain", true);
   const memberText = interaction.options.getString("team_members", true);
@@ -367,7 +411,7 @@ async function removeTeam(
   interaction: ChatInputCommandInteraction,
   guildId: string,
 ): Promise<void> {
-  if (!requireOrganizer(interaction)) return;
+  if (!(await requireTournamentOrganizer(interaction, guildId))) return;
   const teamName = interaction.options.getString("team_name", true);
   const result = await updateState((state) => {
     const team = findTeam(state.teams, guildId, teamName);
@@ -604,7 +648,7 @@ async function createMatch(
   guild: Guild,
   guildId: string,
 ): Promise<void> {
-  if (!requireOrganizer(interaction)) return;
+  if (!(await requireTournamentOrganizer(interaction, guildId))) return;
   const teamAInput = interaction.options.getString("team_a", true);
   const teamBInput = interaction.options.getString("team_b", true);
   const gameTypeInput = interaction.options.getString("game_type", true);
@@ -868,10 +912,13 @@ async function startMatch(
       interaction.user.id === teamA?.captain_id ||
       interaction.user.id === teamB?.captain_id;
 
-    if (!isParticipantCaptain && !isOrganizer(interaction)) {
+    if (
+      !isParticipantCaptain &&
+      !(await isTournamentOrganizer(interaction, guildId, state))
+    ) {
       await replyError(
         interaction,
-        "Only a participating team captain or a server organizer can start this match.",
+        "Only a participating team captain or a tournament organizer can start this match.",
       );
       return;
     }
@@ -906,10 +953,13 @@ async function startMatch(
     await replyError(interaction, "The first-turn team does not have a captain assigned.");
     return;
   }
-  if (interaction.user.id !== firstTeam.captain_id && !isOrganizer(interaction)) {
+  if (
+    interaction.user.id !== firstTeam.captain_id &&
+    !(await isTournamentOrganizer(interaction, guildId, state))
+  ) {
     await replyError(
       interaction,
-      `Only ${match.first_turn_team}'s captain or a server organizer can start this veto.`,
+      `Only ${match.first_turn_team}'s captain or a tournament organizer can start this veto.`,
     );
     return;
   }
@@ -1390,7 +1440,7 @@ async function endMatch(
   guild: Guild,
   guildId: string,
 ): Promise<void> {
-  if (!requireOrganizer(interaction)) return;
+  if (!(await requireTournamentOrganizer(interaction, guildId))) return;
   const matchId = interaction.options.getString("match_id", true);
   const scoreA = interaction.options.getInteger("score_team_a", true);
   const scoreB = interaction.options.getInteger("score_team_b", true);
@@ -1470,12 +1520,27 @@ async function endMatch(
   }
 }
 
-function canDisqualify(interaction: ChatInputCommandInteraction): boolean {
-  if (isBypassUser(interaction.user.id)) return true;
-  return Boolean(
-    interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ||
-      interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels),
+async function canDisqualify(
+  interaction: ChatInputCommandInteraction,
+  guildId: string,
+): Promise<boolean> {
+  const hasAdministrator = Boolean(
+    interaction.memberPermissions?.has(PermissionFlagsBits.Administrator),
   );
+  const hasManageChannels = Boolean(
+    interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels),
+  );
+  if (isBypassUser(interaction.user.id) || hasAdministrator || hasManageChannels) {
+    return true;
+  }
+  const state = await getState();
+  return canUseDisqualifyCommand({
+    userId: interaction.user.id,
+    hasAdministrator: false,
+    hasManageChannels: false,
+    memberRoleIds: getMemberRoleIds(interaction),
+    managerRoleId: state.managerRoles?.[guildId] ?? null,
+  });
 }
 
 async function disqualifyMatch(
@@ -1483,10 +1548,10 @@ async function disqualifyMatch(
   _guild: Guild,
   guildId: string,
 ): Promise<void> {
-  if (!canDisqualify(interaction)) {
+  if (!(await canDisqualify(interaction, guildId))) {
     await replyError(
       interaction,
-      "You need Administrator or Manage Channels permission to disqualify a match.",
+      "You need Administrator, Manage Channels, or the configured tournament manager role to disqualify a match.",
     );
     return;
   }
@@ -1626,7 +1691,7 @@ async function removeMatch(
   guild: Guild,
   guildId: string,
 ): Promise<void> {
-  if (!requireOrganizer(interaction)) return;
+  if (!(await requireTournamentOrganizer(interaction, guildId))) return;
   const matchId = interaction.options.getString("match_id", true);
   const match = findMatch((await getState()).matches, guildId, matchId);
   if (!match) {
@@ -1676,7 +1741,7 @@ async function purgeMessages(
   interaction: ChatInputCommandInteraction,
   guild: Guild,
 ): Promise<void> {
-  if (!requireOrganizer(interaction)) return;
+  if (!requireServerAdmin(interaction)) return;
 
   const channel = interaction.channel;
   if (
@@ -1844,7 +1909,7 @@ async function massGrantRole(
   interaction: ChatInputCommandInteraction,
   guild: Guild,
 ): Promise<void> {
-  if (!requireOrganizer(interaction)) return;
+  if (!requireServerAdmin(interaction)) return;
 
   const rawRole = interaction.options.getRole("role", true);
   const usersInput = interaction.options.getString("users", true);
@@ -1991,5 +2056,82 @@ async function massGrantRole(
       failedCount: failed.length,
     },
     "Mass role grant completed",
+  );
+}
+
+async function managerSet(
+  interaction: ChatInputCommandInteraction,
+  guild: Guild,
+  guildId: string,
+): Promise<void> {
+  if (!requireServerAdmin(interaction)) return;
+
+  const rawRole = interaction.options.getRole("role", true);
+  const validation = validateManagerRoleSelection(
+    rawRole.id,
+    guildId,
+    Boolean(rawRole.managed),
+    rawRole.name,
+  );
+  if (!validation.ok) {
+    await replyError(interaction, validation.reason);
+    return;
+  }
+
+  await interaction.deferReply();
+
+  const previousRoleId = await updateState((state) => {
+    state.managerRoles ??= {};
+    const previous = state.managerRoles[guildId] ?? null;
+    state.managerRoles[guildId] = rawRole.id;
+    return previous;
+  });
+
+  const freshGuild = await guild.fetch().catch(() => guild);
+  const serverIconUrl =
+    freshGuild.iconURL({ size: 256 }) ?? guild.iconURL({ size: 256 });
+
+  const embed = new EmbedBuilder()
+    .setColor(0x57f287)
+    .setTitle("Tournament Manager Role Updated")
+    .setDescription(
+      `Members with <@&${rawRole.id}> now have permission to use all tournament commands.`,
+    )
+    .addFields(
+      { name: "Manager Role", value: `<@&${rawRole.id}>`, inline: true },
+      {
+        name: "Previous Role",
+        value: previousRoleId ? `<@&${previousRoleId}>` : "None",
+        inline: true,
+      },
+      {
+        name: "Tournament Commands Granted",
+        value:
+          "`/createteam`, `/addteam`, `/removeteam`, `/creatematch`, `/startmatch`, `/endmatch`, `/disqualifymatch`, `/removematch`, `/teamlist`, `/teaminfo`, `/leaderboard`, `/history`",
+      },
+    )
+    .setFooter({
+      text: freshGuild.name,
+      ...(serverIconUrl ? { iconURL: serverIconUrl } : {}),
+    })
+    .setTimestamp();
+
+  if (serverIconUrl) {
+    embed.setThumbnail(serverIconUrl);
+  }
+
+  await interaction.editReply({
+    embeds: [embed],
+    allowedMentions: { parse: [] },
+  });
+
+  logger.info(
+    {
+      guildId,
+      managerRoleId: rawRole.id,
+      previousManagerRoleId: previousRoleId ?? undefined,
+      updatedBy: interaction.user.id,
+    },
+    "Tournament manager role updated",
   );
 }
