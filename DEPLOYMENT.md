@@ -5,8 +5,8 @@ This guide explains how to run this repository's Discord bot on your own compute
 ## Before you start
 
 - You need a Discord account with permission to add an app to the tournament server.
-- The repository is a **pnpm workspace**. Run workspace commands from the repository root, not from `artifacts/api-server`.
-- Use **Node.js 22 LTS or newer** and **pnpm 10**. Node 22+ is also needed for the `--env-file` command shown below.
+- The repository is an **npm workspace**. Run workspace commands from the repository root, not from `artifacts/api-server`.
+- Use **Node.js 22 LTS or newer** and **npm**. Node 22+ is also needed for the `--env-file` command shown below.
 - The bot connects to Discord over an outbound WebSocket. It does **not** serve a website or need an inbound network port.
 - Run one bot process per bot token. Multiple copies can handle the same interactions and their local JSON data will not stay in sync.
 
@@ -24,16 +24,15 @@ This guide explains how to run this repository's Discord bot on your own compute
 
 The current code requests these intents:
 
-| Intent             | Requested by this bot? | Privileged in Discord? | What to do                                                                                                                                     |
-| ------------------ | ---------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Guilds`           | Yes                    | No                     | No Developer Portal toggle is needed.                                                                                                          |
-| `GuildVoiceStates` | Yes                    | No                     | No Developer Portal toggle is needed. This is used for voice-channel moves.                                                                    |
-| `GuildMembers`     | Yes                    | **Yes**                | On the app's **Bot** page, enable **Server Members Intent** under **Privileged Gateway Intents**.                                              |
-| `GuildMessages`    | No                     | No                     | The bot currently uses slash commands and interaction components, not regular message events. It does not need this intent or a portal toggle. |
+| Intent             | Requested by this bot? | Privileged in Discord? | What to do                                                                                                                                         |
+| ------------------ | ---------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Guilds`           | Yes                    | No                     | No Developer Portal toggle is needed.                                                                                                              |
+| `GuildVoiceStates` | Yes                    | No                     | No Developer Portal toggle is needed. This is used for voice-channel moves.                                                                        |
+| `GuildMembers`     | Yes                    | **Yes**                | On the app's **Bot** page, enable **Server Members Intent** under **Privileged Gateway Intents**.                                                  |
+| `GuildMessages`    | Yes                    | No                     | No Developer Portal toggle is needed. Used with `/purge` message history scanning.                                                                 |
+| `MessageContent`   | Yes (with fallback)    | **Yes**                | On the app's **Bot** page, enable **Message Content Intent** under **Privileged Gateway Intents** so `/purge` can inspect links, images, and GIFs. |
 
-Only **Server Members Intent** is required from that list. `Guilds`, `GuildVoiceStates`, and `GuildMessages` are regular gateway intents, not privileged portal toggles. The bot also does not read message contents, so do not enable **Message Content Intent** for this code.
-
-If you later add a feature that listens to ordinary messages, update the Discord.js `Client` intents in `artifacts/api-server/src/bot/index.ts`. If that feature needs the text of messages, it will also need the privileged **Message Content Intent** and the matching code intent.
+**Server Members Intent** is required for roster management. **Message Content Intent** is strongly recommended so `/purge` can filter messages by attachments, images, GIFs, and links (if not enabled in the portal, the bot logs a warning and falls back to connecting without it).
 
 See Discord's [Gateway intent documentation](https://docs.discord.com/developers/events/gateway) for current details.
 
@@ -43,12 +42,15 @@ See Discord's [Gateway intent documentation](https://docs.discord.com/developers
 2. Under **Scopes**, select `bot` and `applications.commands`.
 3. Under **Bot Permissions**, select only the permissions this bot needs:
    - Manage Channels
+   - Manage Roles
    - Move Members
+   - Manage Messages
+   - Read Message History
    - View Channels
    - Send Messages
    - Embed Links
 4. Open the generated URL, select your server, and authorize the bot.
-5. In Discord, make sure the bot's role is allowed to see the channels it creates. Its role must also be high enough in the role list to move the tournament players you want it to move.
+5. In Discord, make sure the bot's role is allowed to see the channels it creates. Its role must also be positioned above any role you want `/massgrantrole` to assign, and high enough in the role list to move tournament players in voice.
 
 The Application ID / Client ID is used by the invite flow. The bot reads its application ID from Discord when it logs in, so **this project does not require a `CLIENT_ID` environment variable**.
 
@@ -92,21 +94,15 @@ Keep `.env` private. It is ignored by the repository's `.gitignore`; do not remo
 
    If you already have the repository on your computer, open a terminal in its root folder instead.
 
-4. Install pnpm 10:
+4. Install the workspace dependencies from the repository root:
 
    ```sh
-   npm install --global pnpm@10
+   npm install
    ```
 
-5. Install the workspace dependencies from the repository root:
+   Keep development dependencies installed: the bot start script uses `tsx`, which is listed as a development dependency.
 
-   ```sh
-   pnpm install --frozen-lockfile --prod=false
-   ```
-
-   Keep development dependencies installed: this bot's start script uses `tsx`, which is listed as a development dependency.
-
-6. Create the root `.env` file using the example above.
+5. Create the root `.env` file using the example above.
 
 ### Start it
 
@@ -115,23 +111,25 @@ From the repository root, start the bot and load `.env` with Node:
 **macOS/Linux**
 
 ```sh
-node --env-file=.env ./artifacts/api-server/node_modules/tsx/dist/cli.mjs ./artifacts/api-server/src/bot/index.ts
+node --env-file=.env ./node_modules/tsx/dist/cli.mjs ./artifacts/api-server/src/bot/index.ts
 ```
+
+*(If `tsx` was installed inside the package rather than hoisted to root, run `./artifacts/api-server/node_modules/tsx/dist/cli.mjs` instead.)*
 
 **Windows PowerShell**
 
 ```powershell
-node --env-file=.env .\artifacts\api-server\node_modules\tsx\dist\cli.mjs .\artifacts\api-server\src\bot\index.ts
+node --env-file=.env .\node_modules\tsx\dist\cli.mjs .\artifacts\api-server\src\bot\index.ts
 ```
 
-The project does not automatically load `.env` when you run its pnpm scripts. The commands above use Node's `--env-file` option so you do not have to paste the token into the terminal command.
+The project does not automatically load `.env` when you run its npm scripts. The commands above use Node's `--env-file` option so you do not have to paste the token into the terminal command.
 
 When the logs say **“Valorant tournament bot is online and slash commands are registered”**, it has connected successfully. Keep the terminal open while you want the bot online. Press **Ctrl+C** to stop it.
 
 For development with automatic restarts after code edits, run the same command with `watch`:
 
 ```sh
-node --env-file=.env ./artifacts/api-server/node_modules/tsx/dist/cli.mjs watch ./artifacts/api-server/src/bot/index.ts
+node --env-file=.env ./node_modules/tsx/dist/cli.mjs watch ./artifacts/api-server/src/bot/index.ts
 ```
 
 ### Local computer limitations
@@ -142,17 +140,87 @@ The bot is online only while the computer is on, connected to the internet, and 
 
 ### Important setup rules for every provider
 
-- Connect/deploy the **repository root**. Do not set the service root to `artifacts/api-server`; the pnpm workspace and lockfile are at the repository root.
-- Install with `pnpm install --frozen-lockfile --prod=false`.
+- Connect/deploy the **repository root**. Do not set the service root to `artifacts/api-server`; the npm workspace configuration is at the repository root.
+- Install with `npm install`.
 - Use this start command:
 
   ```sh
-  pnpm --filter @workspace/api-server run bot:start
+  npm run bot:start --workspace=@workspace/api-server
   ```
 
 - Set `DISCORD_TOKEN` and, if wanted, `DISCORD_GUILD_ID` in the provider's environment-variable settings.
 - Run a **single replica/instance**. The bot stores records in a local JSON file and is not designed to coordinate multiple running copies.
 - Do not configure a web-service port or open an inbound app port. Discord connections are outbound.
+
+### Hostless Cloud (`hostless.cloud`)
+
+[Hostless Cloud](https://hostless.cloud/) is a Git-connected PaaS that supports continuous **background workers** (processes without an inbound HTTP port), custom `Dockerfile` builds, and an always-on Free tier—making it well suited for a 24/7 Discord bot.
+
+| Plan | Cost | Shared / Worker Allowance | Always-on / Sleep behavior |
+| --- | --- | --- | --- |
+| **Free** | **$0/month** (no credit card required) | Shared account pool (**0.5 vCPU**, **1 GiB RAM**, **512 MiB** storage across services; typical app/worker cap starts around **0.3 vCPU** / **512 MiB RAM**) | **Never sleeps / no idle shutdown** — keeps the Discord Gateway WebSocket connected 24/7 with no cold starts. |
+| **Paid (e.g., Lite)** | Starts at **$5/month** | Expanded pooled CPU, RAM, and storage across projects and persistent disks | Always on |
+
+> **Important Hostless Cloud rules before you deploy:**
+> - **Read-only root filesystem (`EROFS`):** Hostless runs apps and workers with a **read-only root filesystem**. Any write to `/app/artifacts/api-server/data/valorant-bot-state.json` will fail with `EROFS: read-only file system` unless you attach a **Persistent Disk** mounted at `/app/artifacts/api-server/data`. (Writable directories like `/tmp`, `/root`, and `/app/.cache` are wiped on every restart.)
+> - **Run a Standalone Worker with 1 instance:** Create a **Standalone Worker** (no HTTP port / health check needed) rather than a public HTTP web app, and keep replicas set to **1** so only one bot copy manages your JSON state.
+
+#### Step 1: Verify `Dockerfile`, `.dockerignore`, and `hostless.yaml` in the repository root
+
+This repository already includes `Dockerfile`, `.dockerignore`, and `hostless.yaml` in the **repository root** configured for Hostless Cloud:
+
+- `Dockerfile` installs the npm workspace, ensures `/app/artifacts/api-server/data` exists as a mount point, routes npm's runtime cache to `/tmp/.npm` (so Hostless's read-only root filesystem stays clean), and starts the bot via `npm run bot:start --workspace=@workspace/api-server`.
+- `.dockerignore` excludes local `node_modules`, `.env`, build output, and local `artifacts/api-server/data/*.json` files from the image context.
+- `hostless.yaml` configures Hostless to build from `./Dockerfile` at `/` and keep scaling pinned to `1` replica (`min_replicas: 1`, `max_replicas: 1`).
+
+Make sure those three files are committed and pushed to your Git repository before creating the service on Hostless.
+
+#### Step 2: Create a Standalone Worker and attach a Persistent Disk
+
+1. Sign in at [hostless.cloud](https://hostless.cloud/) and connect your Git provider (GitHub, GitLab, or Bitbucket).
+2. Create a new **Standalone Worker** (or **Worker** service, not a static site or public web app) and select your bot repository and branch.
+3. Leave the working directory at the repository root (`/`). If you are not using `hostless.yaml`, set the install command to `npm install` and the start command to:
+
+   ```sh
+   npm run bot:start --workspace=@workspace/api-server
+   ```
+
+4. Add your environment variables in the worker's **Environment** settings:
+   - `DISCORD_TOKEN` = your Discord bot token
+   - `DISCORD_GUILD_ID` = *(optional)* your Discord server ID for fast slash-command registration
+   - `NODE_ENV` = `production`
+5. Attach a **Persistent Disk** (Volume) to the worker with the exact mount path:
+
+   ```text
+   /app/artifacts/api-server/data
+   ```
+
+   *(If you use the Hostless CLI instead of the dashboard, attach the volume at creation time with `--volume-name bot-data --volume-size 1 --mount-path /app/artifacts/api-server/data`; verify current Free-tier vs Lite-tier disk allowances in Hostless billing before provisioning larger disks.)*
+6. Ensure scaling is set to **1 instance / replica**.
+
+#### Step 3: Deploy and verify logs
+
+1. Trigger a deploy (or push a commit to your tracked branch).
+2. Open the worker **Logs** in the Hostless dashboard (or stream logs via the Hostless CLI) and verify you see:
+
+   ```text
+   Valorant tournament bot is online and slash commands are registered
+   ```
+
+3. Test a slash command in Discord (e.g., `/teamlist` or `/createteam`) to confirm the bot can both reply and write to `/app/artifacts/api-server/data/valorant-bot-state.json` without `EROFS` permission errors.
+
+#### Step 4: Updating and managing with the Hostless CLI (optional)
+
+Every Git push to your connected branch triggers an automatic redeploy while keeping files inside `/app/artifacts/api-server/data` intact. If you prefer managing deployments from your terminal:
+
+```sh
+hostless login
+hostless list workers
+hostless deploy
+```
+
+> Check [hostless.cloud](https://hostless.cloud/) pricing and docs before adding larger disks or extra services so your total CPU, RAM, and storage stay within your chosen tier.
+
 
 ### Railway
 
@@ -164,13 +232,13 @@ Railway is a managed option that can deploy from GitHub and attach persistent st
 4. Configure the install/build step to install the full workspace:
 
    ```sh
-   pnpm install --frozen-lockfile --prod=false
+   npm install
    ```
 
 5. Set the start command to:
 
    ```sh
-   pnpm --filter @workspace/api-server run bot:start
+   npm run bot:start --workspace=@workspace/api-server
    ```
 
 6. Add `DISCORD_TOKEN` and optional `DISCORD_GUILD_ID` under the service's **Variables**. Do not put the token in the build or start command.
@@ -195,13 +263,13 @@ Create a **Background Worker**, not a web service. A background worker is intend
 3. Set the build command to:
 
    ```sh
-   pnpm install --frozen-lockfile --prod=false
+   npm install
    ```
 
 4. Set the start command to:
 
    ```sh
-   pnpm --filter @workspace/api-server run bot:start
+   npm run bot:start --workspace=@workspace/api-server
    ```
 
 5. Add `DISCORD_TOKEN` and optional `DISCORD_GUILD_ID` under **Environment**.
@@ -257,14 +325,14 @@ sudo apt update
 sudo apt install -y curl git
 ```
 
-Install Node.js 22 with the official [nvm installer](https://github.com/nvm-sh/nvm#installing-and-updating), then install pnpm and PM2:
+Install Node.js 22 with the official [nvm installer](https://github.com/nvm-sh/nvm#installing-and-updating), then install PM2:
 
 ```sh
 curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.8/install.sh | bash
 source ~/.bashrc
 nvm install 22
 nvm use 22
-npm install --global pnpm@10 pm2
+npm install --global pm2
 ```
 
 Clone the repository, install all dependencies, and create the `.env` file:
@@ -272,7 +340,7 @@ Clone the repository, install all dependencies, and create the `.env` file:
 ```sh
 git clone <your-repository-url>
 cd <repository-folder>
-pnpm install --frozen-lockfile --prod=false
+npm install
 nano .env
 ```
 
@@ -284,7 +352,7 @@ chmod 600 .env
 
 ## 5. Keep a VPS process alive with PM2
 
-Railway and Render supervise their own service processes, so PM2 is normally unnecessary there. On a VPS, PM2 can restart the bot after a crash and restore it after a server reboot.
+Hostless Cloud, Railway, and Render supervise their own worker/service processes, so PM2 is normally unnecessary there. On a VPS (such as DigitalOcean or AWS), PM2 can restart the bot after a crash and restore it after a server reboot.
 
 Install PM2 on the VPS:
 
@@ -292,15 +360,17 @@ Install PM2 on the VPS:
 npm install --global pm2
 ```
 
-Create `ecosystem.config.js` in the repository root:
+Create `ecosystem.config.cjs` in the repository root:
 
 ```js
+const path = require("node:path");
+
 module.exports = {
   apps: [
     {
       name: "valorant-tournament-bot",
-      cwd: `${__dirname}/artifacts/api-server`,
-      script: "./node_modules/tsx/dist/cli.mjs",
+      cwd: path.join(__dirname, "artifacts/api-server"),
+      script: path.join(__dirname, "node_modules/tsx/dist/cli.mjs"),
       args: "src/bot/index.ts",
       node_args: "--env-file=../../.env",
       instances: 1,
@@ -314,7 +384,7 @@ module.exports = {
 };
 ```
 
-The config loads `.env` from the repository root and starts the same TypeScript bot entry point as the pnpm command. Make sure `pnpm install --frozen-lockfile --prod=false` has completed and `.env` is in the root. On Linux, restrict access to the token file:
+The config loads `.env` from the repository root and starts the same TypeScript bot entry point as the npm command. Make sure `npm install` has completed and `.env` is in the root. On Linux, restrict access to the token file:
 
 ```sh
 chmod 600 .env
@@ -323,7 +393,7 @@ chmod 600 .env
 Start it and check the logs:
 
 ```sh
-pm2 start ecosystem.config.js
+pm2 start ecosystem.config.cjs
 pm2 status
 pm2 logs valorant-tournament-bot
 ```
@@ -358,10 +428,10 @@ The bot stores teams and matches in:
 artifacts/api-server/data/valorant-bot-state.json
 ```
 
-This file is intentionally excluded from Git. A fresh cloud deployment cloned from GitHub will **not** automatically contain your existing Replit teams or match history.
+This file is intentionally excluded from Git. A fresh cloud deployment cloned from GitHub will **not** automatically contain your existing local or previous host teams or match history.
 
 - If you want to move existing records, stop the current bot, securely copy the JSON state file into the same relative path on the new host, and then start only one copy of the bot.
-- Railway and Render need a persistent volume/disk mounted at the data path described above. Without it, a deploy or restart can erase the JSON file.
+- Hostless Cloud, Railway, and Render need a persistent volume/disk mounted at the data path described above. Without it, a deploy or restart can erase the JSON file (and on Hostless Cloud, writing without an attached disk fails with a read-only filesystem error).
 - A VPS keeps files on its disk through a normal process restart, but a disk failure or server deletion can still lose them. Keep a separate backup.
 - Before manually copying or restoring the JSON file, stop the bot so it cannot write at the same time.
 
@@ -369,16 +439,18 @@ This file is intentionally excluded from Git. A fresh cloud deployment cloned fr
 
 - **`DISCORD_TOKEN is missing`** — confirm the variable is named `DISCORD_TOKEN`, and that the root `.env` is being loaded locally or the variable is set in the cloud dashboard.
 - **Discord says the token is invalid** — reset/copy the bot token from Developer Portal → Bot and update the secret. Never use the Application ID as the token.
-- **Privileged intent error** — enable **Server Members Intent** on the Developer Portal Bot page. The current bot does not need `GuildMessages` or Message Content Intent.
+- **Privileged intent error** — enable **Server Members Intent** on the Developer Portal Bot page (required for team rosters and voice moves). If you use `/purge` with media or link filters (`Files`, `Images`, `GIFs`, `Links`), also enable **Message Content Intent**; otherwise the bot automatically falls back without `MessageContent` and filters by user/attachment metadata only.
 - **Commands do not appear** — check the logs for successful command registration. For development, set `DISCORD_GUILD_ID` to the server where the bot was invited. If that variable is set to the wrong server, commands will be registered there instead.
-- **The bot is online but cannot create channels or move players** — check its server/channel permissions and role position. It needs Manage Channels and Move Members for those features.
-- **Team data disappeared after deploy** — confirm the volume/disk is mounted at the exact `artifacts/api-server/data` path and restore from a backup if needed.
+- **The bot is online but cannot create channels, move players, grant roles, or purge messages** — check its server/channel permissions and role position. It needs **Manage Channels**, **Manage Roles** (with the bot's highest role above the target role), **Move Members**, **Manage Messages**, and **Read Message History** for those features.
+- **`EROFS: read-only file system` on Hostless Cloud** — Hostless runs containers with a read-only root filesystem. Attach a Persistent Disk mounted at `/app/artifacts/api-server/data` on your worker so the bot can read and write `valorant-bot-state.json`.
+- **Team data disappeared after deploy** — confirm the volume/disk is mounted at the exact `artifacts/api-server/data` path (`/app/artifacts/api-server/data` on Hostless Cloud or Railway) and restore from a backup if needed.
 - **The host keeps starting multiple copies** — reduce the service to one replica/instance.
 
 ## Official hosting references
 
 - [Discord Gateway intents](https://docs.discord.com/developers/events/gateway)
 - [Discord OAuth2 scopes and permissions](https://docs.discord.com/developers/platform/oauth2-and-permissions)
+- [Hostless Cloud](https://hostless.cloud/) and [Hostless Cloud documentation](https://hostless.cloud/docs)
 - [Railway pricing](https://docs.railway.com/pricing/plans) and [volumes](https://docs.railway.com/guides/volumes)
 - [Render background workers](https://docs.render.com/background-workers), [persistent disks](https://docs.render.com/disks), and [pricing](https://render.com/pricing)
 - [DigitalOcean Droplet creation](https://docs.digitalocean.com/products/droplets/how-to/create/) and [pricing](https://www.digitalocean.com/pricing/droplets)

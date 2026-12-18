@@ -26,6 +26,12 @@ import {
   type PurgeableMessageLike,
 } from "./purge";
 import {
+  MAX_MASS_GRANT_USERS,
+  extractUserIds,
+  formatMassGrantListField,
+  validateRoleForMassGrant,
+} from "./roles";
+import {
   getState,
   updateState,
   type GameType,
@@ -225,6 +231,9 @@ export async function handleSlashCommand(
       return;
     case "purge":
       await purgeMessages(interaction, interaction.guild);
+      return;
+    case "massgrantrole":
+      await massGrantRole(interaction, interaction.guild);
       return;
     default:
       await replyError(interaction, "That command is not supported.");
@@ -1829,4 +1838,158 @@ async function purgeMessages(
       allowedMentions: { parse: [] },
     });
   }
+}
+
+async function massGrantRole(
+  interaction: ChatInputCommandInteraction,
+  guild: Guild,
+): Promise<void> {
+  if (!requireOrganizer(interaction)) return;
+
+  const rawRole = interaction.options.getRole("role", true);
+  const usersInput = interaction.options.getString("users", true);
+  const userIds = extractUserIds(usersInput);
+
+  if (userIds.length === 0) {
+    await replyError(
+      interaction,
+      "Mention at least one user or provide valid user IDs (for example, @User1 @User2).",
+    );
+    return;
+  }
+
+  if (userIds.length > MAX_MASS_GRANT_USERS) {
+    await replyError(
+      interaction,
+      `You can grant a role to at most ${MAX_MASS_GRANT_USERS} users at once (found ${userIds.length}).`,
+    );
+    return;
+  }
+
+  await interaction.deferReply();
+
+  const role = await guild.roles.fetch(rawRole.id).catch(() => null);
+  if (!role) {
+    await interaction.editReply("That role could not be found in this server.");
+    return;
+  }
+
+  const [botMember, callerMember] = await Promise.all([
+    guild.members.fetchMe().catch(() => null),
+    guild.members.fetch(interaction.user.id).catch(() => null),
+  ]);
+
+  const validation = validateRoleForMassGrant({
+    roleId: role.id,
+    guildId: guild.id,
+    roleName: role.name,
+    managed: role.managed,
+    rolePosition: role.position,
+    botHasManageRoles: Boolean(
+      botMember?.permissions.has(PermissionFlagsBits.ManageRoles),
+    ),
+    botHighestPosition: botMember?.roles.highest.position ?? -1,
+    callerIsOwnerOrBypass:
+      isBypassUser(interaction.user.id) || interaction.user.id === guild.ownerId,
+    callerHighestPosition: callerMember?.roles.highest.position ?? -1,
+  });
+
+  if (!validation.ok) {
+    await interaction.editReply({
+      content: validation.reason,
+      allowedMentions: { parse: [] },
+    });
+    return;
+  }
+
+  const granted: string[] = [];
+  const alreadyHad: string[] = [];
+  const failed: string[] = [];
+
+  for (const userId of userIds) {
+    const member = await guild.members.fetch(userId).catch(() => null);
+    if (!member) {
+      failed.push(`<@${userId}> (not in server)`);
+      continue;
+    }
+
+    if (member.roles.cache.has(role.id)) {
+      alreadyHad.push(`<@${userId}>`);
+      continue;
+    }
+
+    try {
+      await member.roles.add(
+        role,
+        `Mass role grant by ${interaction.user.tag} (${interaction.user.id})`,
+      );
+      granted.push(`<@${userId}>`);
+    } catch (error) {
+      logger.warn(
+        { err: error, guildId: guild.id, roleId: role.id, userId },
+        "Failed to grant role to member in /massgrantrole",
+      );
+      failed.push(`<@${userId}> (permission or API error)`);
+    }
+  }
+
+  const freshGuild = await guild.fetch().catch(() => guild);
+  const serverIconUrl =
+    freshGuild.iconURL({ size: 256 }) ?? guild.iconURL({ size: 256 });
+
+  const embedColor =
+    granted.length > 0 ? 0x57f287 : failed.length > 0 ? 0xed4245 : 0xfee75c;
+
+  const embed = new EmbedBuilder()
+    .setColor(embedColor)
+    .setTitle("Mass Role Grant")
+    .setDescription(
+      `Granted <@&${role.id}> to **${granted.length}** of **${userIds.length}** user(s).`,
+    )
+    .addFields({
+      name: `Granted (${granted.length})`,
+      value: formatMassGrantListField(granted, "None"),
+    });
+
+  if (alreadyHad.length > 0) {
+    embed.addFields({
+      name: `Already Had Role (${alreadyHad.length})`,
+      value: formatMassGrantListField(alreadyHad, "None"),
+    });
+  }
+
+  if (failed.length > 0) {
+    embed.addFields({
+      name: `Failed (${failed.length})`,
+      value: formatMassGrantListField(failed, "None", "\n"),
+    });
+  }
+
+  embed
+    .setFooter({
+      text: freshGuild.name,
+      ...(serverIconUrl ? { iconURL: serverIconUrl } : {}),
+    })
+    .setTimestamp();
+
+  if (serverIconUrl) {
+    embed.setThumbnail(serverIconUrl);
+  }
+
+  await interaction.editReply({
+    embeds: [embed],
+    allowedMentions: { parse: [] },
+  });
+
+  logger.info(
+    {
+      guildId: guild.id,
+      roleId: role.id,
+      requestedCount: userIds.length,
+      grantedCount: granted.length,
+      alreadyHadCount: alreadyHad.length,
+      failedCount: failed.length,
+    },
+    "Mass role grant completed",
+  );
 }

@@ -212,4 +212,20 @@ export const slashCommands = [
           { name: "Links / URLs", value: "links" },
         ),
     ),
+  new SlashCommandBuilder()
+    .setName("massgrantrole")
+    .setDescription("Grant a role to multiple users at once.")
+    .addRoleOption((option) =>
+      option
+        .setName("role")
+        .setDescription("The role to grant to the specified users.")
+        .setRequired(true),
+    )
+    .addStringOption((option) =>
+      option
+        .setName("users")
+        .setDescription("Mention users (@User1 @User2) or paste user IDs (up to 50).")
+        .setRequired(true)
+        .setMaxLength(2000),
+    ),
 ].map((command) => command.setDMPermission(false));

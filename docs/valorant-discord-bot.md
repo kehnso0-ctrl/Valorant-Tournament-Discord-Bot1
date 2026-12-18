@@ -16,7 +16,7 @@ By default, slash commands are registered globally. For faster command updates w
 
 1. Create an application and bot in the Discord Developer Portal.
 2. Enable the **Server Members Intent**, **Message Content Intent** (required for `/purge` media/link filters), and **Voice States Intent** under Bot settings. The bot requests the `Guilds`, `GuildMembers`, `GuildVoiceStates`, `GuildMessages`, and `MessageContent` gateway intents.
-3. Invite it with the `bot` and `applications.commands` OAuth scopes. Grant it **Manage Channels**, **Move Members**, **Manage Messages**, **Read Message History**, **View Channels**, **Send Messages**, **Embed Links**, and **Use Application Commands** permissions.
+3. Invite it with the `bot` and `applications.commands` OAuth scopes. Grant it **Manage Channels**, **Manage Roles**, **Move Members**, **Manage Messages**, **Read Message History**, **View Channels**, **Send Messages**, **Embed Links**, and **Use Application Commands** permissions.
 4. Add the bot token to Replit Secrets as `DISCORD_TOKEN`. Never put the token in source code or commit it.
 
 ## Commands
@@ -31,6 +31,7 @@ Organizer commands require the Discord **Manage Server** permission:
 - `/disqualifymatch match_id dq_team [reason]` — disqualify a participant team and award the opponent the default win. Requires **Administrator** or **Manage Channels**.
 - `/removematch match_id` — delete the match channels. Completed and disqualified records stay saved for history and stats; an in-progress match record is removed.
 - `/purge amount [user] [contains]` — bulk-delete up to `amount` (1–100) matching messages from the current channel, optionally filtered by user and/or media/link type (`all`, `files`, `images`, `gifs`, `links`). Skips pinned messages and messages older than 14 days, then posts a public confirmation message.
+- `/massgrantrole role users` — grant a server role to up to 50 mentioned users (or user IDs) at once, respecting role hierarchy, and post a summary embed.
 
 Roster commands:
 

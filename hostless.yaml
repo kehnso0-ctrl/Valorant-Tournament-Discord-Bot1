@@ -1,0 +1,9 @@
+build:
+  system: "docker"
+  dockerfile_path: "./Dockerfile"
+  working_directory: "/"
+  build_context_directory: "/"
+
+scaling:
+  min_replicas: 1
+  max_replicas: 1
