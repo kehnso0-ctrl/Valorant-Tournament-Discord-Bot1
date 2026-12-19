@@ -17,6 +17,12 @@ export interface AttendanceMessageRef {
   messageId: string;
 }
 
+export interface CheckinLogRecord {
+  filename: string;
+  content: string;
+  createdAt: string;
+}
+
 export interface Team {
   guild_id: string;
   team_name: string;
@@ -62,6 +68,8 @@ export interface Match {
   gameType: GameType | null;
   checkedInUserIds: string[];
   checkedInTimestamps: Record<string, number>;
+  checkedInUsernames?: Record<string, string>;
+  checkinLog?: CheckinLogRecord | null;
   attendanceMessage: AttendanceMessageRef | null;
   veto_state: {
     started: boolean;
@@ -254,6 +262,8 @@ function migrateVersionOne(value: Record<string, unknown>): BotState {
       gameType: "valorant",
       checkedInUserIds: [],
       checkedInTimestamps: {},
+      checkedInUsernames: {},
+      checkinLog: null,
       attendanceMessage: null,
       veto_state: makeVetoState(legacyMatch.veto, { teamA, teamB }),
       created_at: stringValue(legacyMatch, "createdAt") || new Date().toISOString(),
@@ -310,6 +320,8 @@ function migrateVersionTwo(value: Record<string, unknown>): BotState {
       gameType: "valorant",
       checkedInUserIds: [],
       checkedInTimestamps: {},
+      checkedInUsernames: {},
+      checkinLog: null,
       attendanceMessage: null,
       veto_state: makeVetoState(oldVeto),
       created_at: stringValue(match, "created_at") || new Date().toISOString(),
@@ -377,6 +389,17 @@ function validateCurrentState(value: unknown): BotState {
           Object.values(match.checkedInTimestamps).every(
             (ts) => typeof ts === "number" && Number.isFinite(ts),
           ))) &&
+      (match.checkedInUsernames === undefined ||
+        (isRecord(match.checkedInUsernames) &&
+          Object.values(match.checkedInUsernames).every(
+            (name) => typeof name === "string",
+          ))) &&
+      (match.checkinLog === undefined ||
+        match.checkinLog === null ||
+        (isRecord(match.checkinLog) &&
+          typeof match.checkinLog.filename === "string" &&
+          typeof match.checkinLog.content === "string" &&
+          typeof match.checkinLog.createdAt === "string")) &&
       (match.attendanceMessage === undefined ||
         match.attendanceMessage === null ||
         (isRecord(match.attendanceMessage) &&
@@ -410,6 +433,12 @@ function validateCurrentState(value: unknown): BotState {
     }
     if (!isRecord(match.checkedInTimestamps)) {
       match.checkedInTimestamps = {};
+    }
+    if (!isRecord(match.checkedInUsernames)) {
+      match.checkedInUsernames = {};
+    }
+    if (match.checkinLog === undefined) {
+      match.checkinLog = null;
     }
     if (match.attendanceMessage === undefined) {
       match.attendanceMessage = null;

@@ -2,21 +2,34 @@ import { randomInt, randomUUID } from "node:crypto";
 import {
   ActionRowBuilder,
   ApplicationCommandOptionType,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   ChannelType,
   EmbedBuilder,
   PermissionFlagsBits,
   StringSelectMenuBuilder,
   type AutocompleteInteraction,
+  type ButtonInteraction,
   type ChatInputCommandInteraction,
   type Guild,
   type StringSelectMenuInteraction,
 } from "discord.js";
 import { logger } from "../lib/logger";
 import {
+  buildCheckinLogRecord,
   filterMatchesForAutocomplete,
   formatCheckedInPlayerLine,
   formatDiscordShortTime,
 } from "./attendance";
+import {
+  HISTORY_PAGE_SIZE,
+  buildHistoryLogCustomId,
+  buildHistoryPageCustomId,
+  paginateMatches,
+  parseHistoryLogCustomId,
+  parseHistoryPageCustomId,
+} from "./history";
 import {
   describePurgedMessageTypes,
   formatPurgeResultMessage,
@@ -330,8 +343,8 @@ async function addTeam(
 ): Promise<void> {
   if (!(await requireTournamentOrganizer(interaction, guildId))) return;
   const teamName = interaction.options.getString("team_name", true);
-  const captain = interaction.options.getUser("team_captain", true);
   const memberText = interaction.options.getString("team_members", true);
+  const captain = interaction.options.getUser("team_captain", false);
   const mentionedIds = extractMentionedIds(memberText);
 
   if (mentionedIds.length === 0) {
@@ -341,12 +354,12 @@ async function addTeam(
     );
     return;
   }
-  if (captain.bot) {
+  if (captain?.bot) {
     await replyError(interaction, "A bot cannot be assigned as team captain.");
     return;
   }
 
-  const rosterIds = [...new Set([captain.id, ...mentionedIds])];
+  const rosterIds = [...new Set([...(captain ? [captain.id] : []), ...mentionedIds])];
   if (rosterIds.length > 25) {
     await replyError(interaction, "A team roster can contain at most 25 players.");
     return;
@@ -370,16 +383,7 @@ async function addTeam(
 
   const result = await updateState((state) => {
     const team = findTeam(state.teams, guildId, teamName);
-    if (!team) return "missing-team";
-    const hasActiveMatch = state.matches.some(
-      (match) =>
-        match.guild_id === guildId &&
-        match.status === "in_progress" &&
-        [match.team_a, match.team_b].some(
-          (name) => normalizeName(name) === normalizeName(team.team_name),
-        ),
-    );
-    if (hasActiveMatch) return "active-match";
+    if (!team) return { kind: "missing-team" as const };
 
     const rosterSet = new Set(team.member_ids);
     for (const userId of rosterIds) {
@@ -389,22 +393,94 @@ async function addTeam(
           candidate.team_name !== team.team_name &&
           (candidate.captain_id === userId || candidate.member_ids.includes(userId)),
       );
-      if (anotherTeam) return "other-team";
+      if (anotherTeam) return { kind: "other-team" as const };
       rosterSet.add(userId);
     }
 
-    team.captain_id = captain.id;
+    if (captain) {
+      team.captain_id = captain.id;
+    }
     team.member_ids = [...rosterSet];
-    return "updated";
+
+    const activeOtherMatches = state.matches
+      .filter(
+        (match) =>
+          match.guild_id === guildId &&
+          match.status === "in_progress" &&
+          match.gameType === "other" &&
+          match.attendanceMessage &&
+          [match.team_a, match.team_b].some(
+            (name) => normalizeName(name) === normalizeName(team.team_name),
+          ),
+      )
+      .map((match) => {
+        const teamA = findTeam(state.teams, guildId, match.team_a);
+        const teamB = findTeam(state.teams, guildId, match.team_b);
+        return teamA && teamB ? { match, teamA, teamB } : null;
+      })
+      .filter((entry): entry is { match: Match; teamA: Team; teamB: Team } => entry !== null);
+
+    return {
+      kind: "updated" as const,
+      hasCaptain: Boolean(team.captain_id),
+      teamName: team.team_name,
+      activeOtherMatches,
+    };
   });
 
-  const messages = {
-    "missing-team": `Team **${teamName}** was not found. Create it with \`/createteam\` first.`,
-    "active-match": "Roster and captain changes are blocked while the team has an active match.",
-    "other-team": "At least one roster member is already assigned to another team.",
-    updated: `Captain set to <@${captain.id}>. Added ${rosterIds.length} player(s) to **${teamName}**. Existing roster members were kept.`,
-  } as const;
-  await interaction.editReply({ content: messages[result], allowedMentions: { parse: [] } });
+  if (result.kind === "missing-team") {
+    await interaction.editReply({
+      content: `Team **${teamName}** was not found. Create it with \`/createteam\` first.`,
+      allowedMentions: { parse: [] },
+    });
+    return;
+  }
+  if (result.kind === "other-team") {
+    await interaction.editReply({
+      content: "At least one roster member is already assigned to another team.",
+      allowedMentions: { parse: [] },
+    });
+    return;
+  }
+
+  let refreshedCount = 0;
+  for (const { match, teamA, teamB } of result.activeOtherMatches) {
+    if (!match.attendanceMessage) continue;
+    try {
+      const channel = await guild.channels.fetch(match.attendanceMessage.channelId);
+      if (channel?.isTextBased()) {
+        const message = await channel.messages.fetch(match.attendanceMessage.messageId);
+        await message.edit({
+          embeds: [buildAttendanceEmbed(match, teamA, teamB)],
+          allowedMentions: { parse: [] },
+        });
+        refreshedCount += 1;
+      }
+    } catch (error) {
+      logger.warn(
+        { err: error, matchId: match.match_id },
+        "Could not refresh attendance embed after /addteam",
+      );
+    }
+  }
+
+  const parts = [
+    captain
+      ? `Captain set to <@${captain.id}>. Added/updated ${rosterIds.length} player(s) on **${result.teamName}**.`
+      : `Added/updated ${rosterIds.length} player(s) on **${result.teamName}** (captain unchanged).`,
+    "Existing roster members were kept.",
+  ];
+  if (!result.hasCaptain) {
+    parts.push("Assign a captain with `/addteam` before creating a match.");
+  }
+  if (refreshedCount > 0) {
+    parts.push("Active match attendance list updated.");
+  }
+
+  await interaction.editReply({
+    content: parts.join(" "),
+    allowedMentions: { parse: [] },
+  });
 }
 
 async function removeTeam(
@@ -750,6 +826,8 @@ async function createMatch(
       gameType,
       checkedInUserIds: [],
       checkedInTimestamps: {},
+      checkedInUsernames: {},
+      checkinLog: null,
       attendanceMessage: null,
       veto_state: createVetoState(),
       created_at: new Date().toISOString(),
@@ -1101,6 +1179,8 @@ async function checkIn(
     currentMatch.checkedInUserIds.push(userId);
     currentMatch.checkedInTimestamps ??= {};
     currentMatch.checkedInTimestamps[userId] = checkedInAt;
+    currentMatch.checkedInUsernames ??= {};
+    currentMatch.checkedInUsernames[userId] = interaction.user.username;
     return {
       kind: "checked-in" as const,
       match: currentMatch,
@@ -1351,30 +1431,12 @@ async function showLeaderboard(
   });
 }
 
-function formatHistoryMatch(match: Match): string {
-  const date = new Date(match.completed_at ?? match.created_at).toLocaleString(
-    "en-US",
-    { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" },
-  );
-  if (match.status === "disqualified") {
-    const previousScore = match.previous_result
-      ? `\nVoided score: ${match.team_a} ${match.previous_result.score_team_a} - ${match.previous_result.score_team_b} ${match.team_b}`
-      : "";
-    const reason = match.disqualification_reason
-      ? `\nReason: ${match.disqualification_reason}`
-      : "";
-    return `**Default winner:** ${match.winner}\n**Disqualified:** ${match.disqualified_team ?? "Unknown team"}${reason}${previousScore}\n**Date (UTC):** ${date}`;
-  }
-  return `**Winner:** ${match.winner}\n**Score:** ${match.team_a} ${match.score_team_a} - ${match.score_team_b} ${match.team_b}\n**Date (UTC):** ${date}`;
-}
-
-async function showHistory(
-  interaction: ChatInputCommandInteraction,
+function getHistoryMatches(
+  allMatches: readonly Match[],
   guildId: string,
-): Promise<void> {
-  const requestedTeam = interaction.options.getString("team_name");
-  const state = await getState();
-  let matches = state.matches
+  requestedTeam: string | null,
+): Match[] {
+  return allMatches
     .filter(
       (match) =>
         match.guild_id === guildId &&
@@ -1386,10 +1448,42 @@ async function showHistory(
     .sort((a, b) =>
       (b.completed_at ?? b.created_at).localeCompare(a.completed_at ?? a.created_at),
     );
+}
 
-  if (!requestedTeam) matches = matches.slice(0, 10);
+function formatHistoryMatch(match: Match): string {
+  const date = new Date(match.completed_at ?? match.created_at).toLocaleString(
+    "en-US",
+    { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" },
+  );
+  const logLine = match.checkinLog
+    ? `\n**Check-in log:** Saved (\`${match.checkinLog.filename}\`) — use the button below`
+    : "";
+  if (match.status === "disqualified") {
+    const previousScore = match.previous_result
+      ? `\nVoided score: ${match.team_a} ${match.previous_result.score_team_a} - ${match.previous_result.score_team_b} ${match.team_b}`
+      : "";
+    const reason = match.disqualification_reason
+      ? `\nReason: ${match.disqualification_reason}`
+      : "";
+    return `**Default winner:** ${match.winner}\n**Disqualified:** ${match.disqualified_team ?? "Unknown team"}${reason}${previousScore}\n**Date (UTC):** ${date}${logLine}`;
+  }
+  return `**Winner:** ${match.winner}\n**Score:** ${match.team_a} ${match.score_team_a} - ${match.score_team_b} ${match.team_b}\n**Date (UTC):** ${date}${logLine}`;
+}
+
+function buildHistoryPayload(
+  allMatches: readonly Match[],
+  guildId: string,
+  ownerId: string,
+  requestedTeam: string | null,
+  requestedPage: number,
+): {
+  embeds: EmbedBuilder[];
+  components: ActionRowBuilder<ButtonBuilder>[];
+  allowedMentions: { parse: [] };
+} {
+  const matches = getHistoryMatches(allMatches, guildId, requestedTeam);
   if (matches.length === 0) {
-    await interaction.reply({
+    return {
       embeds: [
         new EmbedBuilder()
           .setColor(0xff4655)
@@ -1400,39 +1494,167 @@ async function showHistory(
               : "No completed or disqualified matches have been recorded yet.",
           ),
       ],
+      components: [],
+      allowedMentions: { parse: [] },
+    };
+  }
+
+  const paged = paginateMatches(matches, requestedPage, HISTORY_PAGE_SIZE);
+  const title = requestedTeam
+    ? `Match History · ${requestedTeam}`
+    : "Match History";
+
+  const embed = new EmbedBuilder()
+    .setColor(0xff4655)
+    .setTitle(title)
+    .setFooter({
+      text: `Page ${paged.page + 1} of ${paged.totalPages} · ${paged.totalItems} match${paged.totalItems === 1 ? "" : "es"}`,
+    });
+
+  for (const match of paged.items) {
+    embed.addFields({
+      name: `${match.match_id} · ${match.format.toUpperCase()} · ${match.team_a} vs ${match.team_b}`,
+      value: formatHistoryMatch(match),
+    });
+  }
+
+  const navRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(
+        buildHistoryPageCustomId("prev", ownerId, paged.page - 1, requestedTeam),
+      )
+      .setLabel("Previous")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(paged.page <= 0),
+    new ButtonBuilder()
+      .setCustomId(`hist:indicator:${ownerId}:${paged.page}`)
+      .setLabel(`Page ${paged.page + 1} / ${paged.totalPages}`)
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(true),
+    new ButtonBuilder()
+      .setCustomId(
+        buildHistoryPageCustomId("next", ownerId, paged.page + 1, requestedTeam),
+      )
+      .setLabel("Next")
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(paged.page >= paged.totalPages - 1),
+  );
+
+  const components: ActionRowBuilder<ButtonBuilder>[] = [navRow];
+
+  const logButtons = paged.items
+    .filter((match) => Boolean(match.checkinLog))
+    .slice(0, 5)
+    .map((match) =>
+      new ButtonBuilder()
+        .setCustomId(buildHistoryLogCustomId(ownerId, match.match_id))
+        .setLabel(`Log ${match.match_id}`.slice(0, 80))
+        .setStyle(ButtonStyle.Secondary),
+    );
+
+  if (logButtons.length > 0) {
+    components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...logButtons));
+  }
+
+  return {
+    embeds: [embed],
+    components,
+    allowedMentions: { parse: [] },
+  };
+}
+
+async function showHistory(
+  interaction: ChatInputCommandInteraction,
+  guildId: string,
+): Promise<void> {
+  const requestedTeam = interaction.options.getString("team_name")?.trim() || null;
+  const state = await getState();
+  await interaction.reply(
+    buildHistoryPayload(
+      state.matches,
+      guildId,
+      interaction.user.id,
+      requestedTeam,
+      0,
+    ),
+  );
+}
+
+export async function handleHistoryButton(
+  interaction: ButtonInteraction,
+): Promise<void> {
+  const guildId = interaction.guildId;
+  const parsed = parseHistoryPageCustomId(interaction.customId);
+  if (!guildId || !parsed) {
+    await interaction.reply({
+      content: "This history button is no longer valid.",
+      ephemeral: true,
     });
     return;
   }
 
-  const pages: Match[][] = [];
-  for (let index = 0; index < matches.length; index += 10) {
-    pages.push(matches.slice(index, index + 10));
-  }
-  const title = requestedTeam
-    ? `Match History · ${requestedTeam}`
-    : "Recent Match History";
-  for (let index = 0; index < pages.length; index += 10) {
-    const embeds = pages.slice(index, index + 10).map((page, pageOffset) => {
-      const pageNumber = index + pageOffset + 1;
-      const pageCount = pages.length;
-      const embed = new EmbedBuilder()
-        .setColor(0xff4655)
-        .setTitle(pageCount > 1 ? `${title} (${pageNumber}/${pageCount})` : title);
-      for (const match of page) {
-        embed.addFields({
-          name: `${match.match_id} · ${match.format.toUpperCase()} · ${match.team_a} vs ${match.team_b}`,
-          value: formatHistoryMatch(match),
-        });
-      }
-      return embed;
+  if (interaction.user.id !== parsed.ownerId) {
+    await interaction.reply({
+      content: "Only the user who ran `/history` can use these buttons.",
+      ephemeral: true,
     });
-
-    if (index === 0) {
-      await interaction.reply({ embeds, allowedMentions: { parse: [] } });
-    } else {
-      await interaction.followUp({ embeds, allowedMentions: { parse: [] } });
-    }
+    return;
   }
+
+  const state = await getState();
+  await interaction.update(
+    buildHistoryPayload(
+      state.matches,
+      guildId,
+      parsed.ownerId,
+      parsed.teamFilter,
+      parsed.targetPage,
+    ),
+  );
+}
+
+export async function handleHistoryLogButton(
+  interaction: ButtonInteraction,
+): Promise<void> {
+  const guildId = interaction.guildId;
+  const parsed = parseHistoryLogCustomId(interaction.customId);
+  if (!guildId || !parsed) {
+    await interaction.reply({
+      content: "This check-in log button is no longer valid.",
+      ephemeral: true,
+    });
+    return;
+  }
+
+  if (interaction.user.id !== parsed.ownerId) {
+    await interaction.reply({
+      content: "Only the user who ran `/history` can download this check-in log.",
+      ephemeral: true,
+    });
+    return;
+  }
+
+  const state = await getState();
+  const match = findMatch(state.matches, guildId, parsed.matchId);
+  if (!match?.checkinLog) {
+    await interaction.reply({
+      content: `No saved check-in log was found for match **${parsed.matchId}**.`,
+      ephemeral: true,
+    });
+    return;
+  }
+
+  const attachment = new AttachmentBuilder(
+    Buffer.from(match.checkinLog.content, "utf8"),
+    { name: match.checkinLog.filename },
+  );
+
+  await interaction.reply({
+    content: `Check-in log for **${match.match_id}** (${match.team_a} vs ${match.team_b}):`,
+    files: [attachment],
+    ephemeral: true,
+    allowedMentions: { parse: [] },
+  });
 }
 
 async function endMatch(
@@ -1462,16 +1684,25 @@ async function endMatch(
 
     const winner = scoreA > scoreB ? teamA : teamB;
     const loser = winner === teamA ? teamB : teamA;
+    const completedAt = new Date().toISOString();
+    match.checkinLog = buildCheckinLogRecord(
+      match,
+      teamA,
+      teamB,
+      `Completed — ${winner.team_name} won (${scoreA}-${scoreB})`,
+      completedAt,
+    );
     winner.wins += 1;
     loser.losses += 1;
     match.score_team_a = scoreA;
     match.score_team_b = scoreB;
     match.winner = winner.team_name;
     match.status = "completed";
-    match.completed_at = new Date().toISOString();
+    match.completed_at = completedAt;
     match.gameType = null;
     match.checkedInUserIds = [];
     match.checkedInTimestamps = {};
+    match.checkedInUsernames = {};
     match.attendanceMessage = null;
     return { kind: "completed" as const, match };
   });
@@ -1511,11 +1742,13 @@ async function endMatch(
       throw new Error("The match veto channel is missing or is not a text channel.");
     }
     await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
-    await interaction.editReply(`Result saved. **${match.winner}** won; team records were updated.`);
+    await interaction.editReply(
+      `Result saved. **${match.winner}** won; team records were updated and check-in log \`${match.checkinLog?.filename ?? ""}\` was archived to \`/history\`.`,
+    );
   } catch (error) {
     logger.error({ err: error, matchId }, "Could not post the match result embed");
     await interaction.editReply(
-      `Result saved and team records updated, but the result embed could not be posted to the match's veto-room.`,
+      `Result saved, team records updated, and check-in log \`${match.checkinLog?.filename ?? ""}\` archived to \`/history\`, but the result embed could not be posted to the match's veto-room.`,
     );
   }
 }
@@ -1604,16 +1837,32 @@ async function disqualifyMatch(
       previousLoser.losses -= 1;
     }
 
+    const completedAt = new Date().toISOString();
+    if (!match.checkinLog) {
+      match.checkinLog = buildCheckinLogRecord(
+        match,
+        teamA,
+        teamB,
+        `Disqualified — ${dqTeam.team_name} disqualified; ${winner.team_name} awarded win`,
+        completedAt,
+      );
+    }
+
     winner.wins += 1;
     dqTeam.losses += 1;
     match.status = "disqualified";
     match.score_team_a = 0;
     match.score_team_b = 0;
     match.winner = winner.team_name;
-    match.completed_at = new Date().toISOString();
+    match.completed_at = completedAt;
     match.disqualified_team = dqTeam.team_name;
     match.disqualification_reason = reason;
     match.previous_result = previousResult;
+    match.gameType = null;
+    match.checkedInUserIds = [];
+    match.checkedInTimestamps = {};
+    match.checkedInUsernames = {};
+    match.attendanceMessage = null;
     return { kind: "disqualified" as const, match };
   });
 

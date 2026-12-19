@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  buildCheckinLogRecord,
   filterMatchesForAutocomplete,
   formatCheckedInPlayerLine,
   formatDiscordShortTime,
+  formatUtcTimestamp,
+  sanitizeMatchFilename,
   isMatchStartableForAutocomplete,
 } from "./attendance";
 import type { Match } from "./store";
@@ -133,5 +136,58 @@ describe("/startmatch autocomplete filtering", () => {
       filteredByTeam.map((m) => m.match_id),
       ["M-MLBB"],
     );
+  });
+});
+
+describe("check-in txt log builder", () => {
+  it("sanitizes match IDs into safe .txt filenames and formats UTC timestamps", () => {
+    assert.equal(sanitizeMatchFilename("M-ABC123-EF99"), "checkin-M-ABC123-EF99.txt");
+    assert.equal(sanitizeMatchFilename("../bad/name!"), "checkin-___bad_name_.txt");
+    assert.equal(formatUtcTimestamp(1765891168), "2025-12-16 13:19:28 UTC");
+  });
+
+  it("generates a sorted check-in report with usernames, IDs, teams, and UTC timestamps", () => {
+    const match = makeMatch({
+      match_id: "M-LOG-1",
+      checkedInUserIds: ["u2", "u1"],
+      checkedInTimestamps: { u1: 1765891100, u2: 1765891168 },
+      checkedInUsernames: { u1: "alice_val" },
+    });
+    const teamA = { team_name: "Alpha", captain_id: "u1", member_ids: ["u1", "u3"] };
+    const teamB = { team_name: "Beta", captain_id: "u2", member_ids: ["u2"] };
+
+    const log = buildCheckinLogRecord(
+      match,
+      teamA,
+      teamB,
+      "Completed — Alpha won (2-1)",
+      "2026-12-18T18:50:00.000Z",
+    );
+
+    assert.equal(log.filename, "checkin-M-LOG-1.txt");
+    assert.match(log.content, /Match ID: M-LOG-1/);
+    assert.match(log.content, /Outcome: Completed — Alpha won \(2-1\)/);
+    assert.match(log.content, /Total Checked In: 2/);
+    assert.match(log.content, /- alice_val \(ID: u1\) \| Team: Alpha \| Checked in: 2025-12-16 13:18:20 UTC/);
+    assert.match(log.content, /- User u2 \(ID: u2\) \| Team: Beta \| Checked in: 2025-12-16 13:19:28 UTC/);
+    assert.match(log.content, /Not Checked In[\s\S]*- ID: u3 \| Team: Alpha/);
+    assert.ok(log.content.indexOf("alice_val") < log.content.indexOf("User u2"));
+  });
+
+  it("reports when no players checked in", () => {
+    const match = makeMatch({ match_id: "M-EMPTY" });
+    const teamA = { team_name: "Alpha", captain_id: "u1", member_ids: ["u1"] };
+    const teamB = { team_name: "Beta", captain_id: "u2", member_ids: ["u2"] };
+
+    const log = buildCheckinLogRecord(
+      match,
+      teamA,
+      teamB,
+      "Completed — Alpha won (1-0)",
+      "2026-12-18T18:50:00.000Z",
+    );
+
+    assert.match(log.content, /Total Checked In: 0/);
+    assert.match(log.content, /No players checked in\./);
   });
 });

@@ -128,16 +128,64 @@ describe("normalizeStateValue", () => {
     assert.equal(normalized.state.matches[0].gameType, "valorant");
     assert.deepEqual(normalized.state.matches[0].checkedInUserIds, []);
     assert.deepEqual(normalized.state.matches[0].checkedInTimestamps, {});
+    assert.deepEqual(normalized.state.matches[0].checkedInUsernames, {});
+    assert.equal(normalized.state.matches[0].checkinLog, null);
     assert.equal(normalized.state.matches[0].attendanceMessage, null);
   });
 
-  it("preserves configured managerRoles per guild", () => {
+  it("preserves configured managerRoles per guild and saved checkinLog records", () => {
     const normalized = normalizeStateValue({
       version: 3,
       teams: [],
-      matches: [],
+      matches: [
+        {
+          match_id: "M-LOG",
+          guild_id: "guild-1",
+          team_a: "Alpha",
+          team_b: "Beta",
+          first_turn_team: "Alpha",
+          format: "bo3",
+          category_id: "cat-1",
+          veto_channel_id: "ch-1",
+          team_a_vc_id: "vc-a",
+          team_b_vc_id: "vc-b",
+          status: "completed",
+          score_team_a: 2,
+          score_team_b: 0,
+          winner: "Alpha",
+          completed_at: "2026-12-18T18:50:00.000Z",
+          disqualified_team: null,
+          disqualification_reason: null,
+          previous_result: null,
+          channels_deleted: false,
+          checkedInUserIds: [],
+          checkedInTimestamps: {},
+          checkedInUsernames: { u1: "alice_val" },
+          checkinLog: {
+            filename: "checkin-M-LOG.txt",
+            content: "Match Check-In Log\n",
+            createdAt: "2026-12-18T18:50:00.000Z",
+          },
+          veto_state: {
+            started: false,
+            action_index: 0,
+            remaining_maps: ["Ascent"],
+            steps: [],
+            message_id: null,
+          },
+          created_at: "2026-12-18T18:00:00.000Z",
+        },
+      ],
       managerRoles: { "guild-1": "role-99" },
     });
     assert.deepEqual(normalized.state.managerRoles, { "guild-1": "role-99" });
+    assert.deepEqual(normalized.state.matches[0].checkedInUsernames, {
+      u1: "alice_val",
+    });
+    assert.deepEqual(normalized.state.matches[0].checkinLog, {
+      filename: "checkin-M-LOG.txt",
+      content: "Match Check-In Log\n",
+      createdAt: "2026-12-18T18:50:00.000Z",
+    });
   });
 });

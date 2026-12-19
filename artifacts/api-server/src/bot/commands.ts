@@ -15,7 +15,7 @@ export const slashCommands = [
     ),
   new SlashCommandBuilder()
     .setName("addteam")
-    .setDescription("Set a team's captain and add its roster members.")
+    .setDescription("Add roster members to a team and optionally set its captain.")
     .addStringOption((option) =>
       option
         .setName("team_name")
@@ -24,18 +24,18 @@ export const slashCommands = [
         .setAutocomplete(true)
         .setMaxLength(32),
     )
-    .addUserOption((option) =>
-      option
-        .setName("team_captain")
-        .setDescription("The team's captain.")
-        .setRequired(true),
-    )
     .addStringOption((option) =>
       option
         .setName("team_members")
         .setDescription("Mention the team members, for example @Player1 @Player2.")
         .setRequired(true)
         .setMaxLength(1000),
+    )
+    .addUserOption((option) =>
+      option
+        .setName("team_captain")
+        .setDescription("Optional: set or update the team's captain.")
+        .setRequired(false),
     ),
   new SlashCommandBuilder()
     .setName("removeteam")

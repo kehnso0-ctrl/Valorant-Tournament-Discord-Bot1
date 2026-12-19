@@ -11,9 +11,15 @@ import { logger } from "../lib/logger";
 import { slashCommands } from "./commands";
 import {
   handleAutocomplete,
+  handleHistoryButton,
+  handleHistoryLogButton,
   handleSlashCommand,
   handleVetoSelection,
 } from "./handlers";
+import {
+  HISTORY_LOG_CUSTOM_ID_PREFIX,
+  HISTORY_PAGE_CUSTOM_ID_PREFIX,
+} from "./history";
 import { closeStore, initializeState } from "./store";
 
 export async function startBot(): Promise<Client> {
@@ -70,6 +76,14 @@ export async function startBot(): Promise<Client> {
           interaction.customId.startsWith("veto:")
         ) {
           await handleVetoSelection(interaction);
+        } else if (interaction.isButton()) {
+          if (interaction.customId.startsWith(HISTORY_PAGE_CUSTOM_ID_PREFIX)) {
+            await handleHistoryButton(interaction);
+          } else if (
+            interaction.customId.startsWith(HISTORY_LOG_CUSTOM_ID_PREFIX)
+          ) {
+            await handleHistoryLogButton(interaction);
+          }
         }
       } catch (error) {
         logger.error({ err: error }, "Unhandled Discord interaction error");
